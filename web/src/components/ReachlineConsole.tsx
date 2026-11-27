@@ -24,7 +24,10 @@ export function ReachlineConsole() {
   const [selectedOption4109, setSelectedOption4109] =
     useState<Option4109Id>("layby1");
   const [advisorySent4109, setAdvisorySent4109] = useState(false);
+  const [advisoryPending4109, setAdvisoryPending4109] = useState(false);
+  const [clientCmdRttMs, setClientCmdRttMs] = useState<number | null>(null);
   const [truck4088Reconnected, setTruck4088Reconnected] = useState(false);
+  const cmdStartPerfRef = useRef<number | null>(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"3d" | "2d">("3d");
   const [hoveredKm, setHoveredKm] = useState<number | null>(null);
@@ -121,7 +124,14 @@ export function ReachlineConsole() {
             rec.vehicle_id === "4109" &&
             (rec.status === "dispatched" || rec.status === "deduplicated")
           ) {
+            setAdvisoryPending4109(false);
             setAdvisorySent4109(true);
+            if (cmdStartPerfRef.current !== null) {
+              setClientCmdRttMs(Math.round(performance.now() - cmdStartPerfRef.current));
+              cmdStartPerfRef.current = null;
+            }
+          } else if (rec.vehicle_id === "4109") {
+            setAdvisoryPending4109(false);
           }
         } catch {
           // ignore
@@ -157,6 +167,12 @@ export function ReachlineConsole() {
       if (!lv) continue;
       out[id] = {
         ...out[id],
+        corridorKm: lv.corridor_km ?? out[id].corridorKm,
+        chainageLabel: lv.chainage_label ?? out[id].chainageLabel,
+        lateralOffsetM: lv.lateral_offset_m ?? out[id].lateralOffsetM,
+        speedKmh: lv.speed_kmh ?? out[id].speedKmh,
+        gearLabel: lv.gear_label ?? out[id].gearLabel,
+        gradeLabel: lv.grade_label ?? out[id].gradeLabel,
         coolantC: lv.coolant_c ?? out[id].coolantC,
         oilC: lv.oil_c ?? out[id].oilC,
         staleSeconds: lv.stale_seconds ?? out[id].staleSeconds,
@@ -179,12 +195,15 @@ export function ReachlineConsole() {
   const handleSelectOption4109 = (opt: Option4109Id) => {
     setSelectedOption4109(opt);
     setAdvisorySent4109(false);
+    setAdvisoryPending4109(false);
     idempotencyKeyRef.current = "";
   };
 
   const handleSendAdvisory4109 = () => {
-    setAdvisorySent4109(true);
     if (bridgeUrl && live.connected) {
+      // Receipt-authoritative in live mode: stays Pending until Kafka dispatch_ledger_v1 confirms!
+      setAdvisoryPending4109(true);
+      cmdStartPerfRef.current = performance.now();
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current = `4109:${selectedOption4109}:${Date.now()}`;
       }
@@ -193,6 +212,21 @@ export function ReachlineConsole() {
         vehicle_id: "4109",
         option_id: selectedOption4109,
         idempotency_key: idempotencyKeyRef.current,
+      }).catch(() => {
+        setAdvisoryPending4109(false);
+      });
+    } else {
+      setAdvisorySent4109(true);
+    }
+  };
+
+  const handleSimulateBlackout = () => {
+    setSelectedId("4088");
+    setTraceOpen(true);
+    if (bridgeUrl && live.connected) {
+      postBridgeCommand(bridgeUrl, {
+        type: "simulate_blackout_4088",
+        vehicle_id: "4088",
       }).catch(() => {});
     }
   };
@@ -271,8 +305,11 @@ export function ReachlineConsole() {
         selectedOption4109={selectedOption4109}
         onSelectOption4109={handleSelectOption4109}
         advisorySent4109={advisorySent4109}
+        advisoryPending4109={advisoryPending4109}
+        clientCmdRttMs={clientCmdRttMs}
         onSendAdvisory4109={handleSendAdvisory4109}
         liveReceipt4109={liveReceipt4109}
+        liveAdvisory={liveAdvisory}
         truck4088Reconnected={truck4088Reconnected}
         onHoverKm={setHoveredKm}
         onSelectVehicle={handleSelectVehicle}
@@ -305,6 +342,7 @@ export function ReachlineConsole() {
         onRewind10s={() => setClockSeconds((s) => s - 10)}
         onInjectFault={handleInjectFault}
         onInjectPoison={live.connected ? handleInjectPoison : undefined}
+        onSimulateBlackout={live.connected ? handleSimulateBlackout : undefined}
         liveConnected={live.connected}
         liveLatencyP50Ms={live.metrics?.pipeline_latency.p50_ms ?? null}
       />

@@ -11,15 +11,18 @@ import {
 } from "@/lib/previewFixtures";
 import { ThermalChart } from "@/components/ThermalChart";
 import { HoldApproveButton } from "@/components/HoldApproveButton";
-import { LiveReceipt } from "@/lib/liveBridge";
+import { LiveReceipt, LiveVehicleAdvisory } from "@/lib/liveBridge";
 
 interface DecisionCardProps {
   vehicle: VehiclePreviewState;
   selectedOption4109: Option4109Id;
   onSelectOption4109: (opt: Option4109Id) => void;
   advisorySent4109: boolean;
+  advisoryPending4109?: boolean;
+  clientCmdRttMs?: number | null;
   onSendAdvisory4109: () => void;
   liveReceipt4109?: LiveReceipt | null;
+  liveAdvisory?: LiveVehicleAdvisory | null;
   truck4088Reconnected: boolean;
   onHoverKm: (km: number | null) => void;
   onSelectVehicle: (id: VehicleId) => void;
@@ -33,8 +36,11 @@ export function DecisionCard({
   selectedOption4109,
   onSelectOption4109,
   advisorySent4109,
+  advisoryPending4109 = false,
+  clientCmdRttMs = null,
   onSendAdvisory4109,
   liveReceipt4109,
+  liveAdvisory,
   truck4088Reconnected,
   onHoverKm,
   onSelectVehicle,
@@ -119,41 +125,45 @@ export function DecisionCard({
           <h1 className="text-[22px] font-semibold tracking-[-0.025em] leading-[1.15] text-[#0F172A]">
             {selectedOption4109 === "layby1"
               ? "Pull off at Ghat Turnout"
-              : "Hold Gear 3 to Sakleshpur"}
+              : "Downshift Gear 2 to Sakleshpur"}
           </h1>
 
-          {/* Structured 3-Column Tabular Key-Value Bar (zero orphan wraps!) */}
+          {/* Structured 3-Column Tabular Key-Value Bar (live from Condense stream!) */}
           <div className="mt-2 grid grid-cols-3 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1.5">
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
                 Coolant / Oil
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#DC2626] mt-0.5 whitespace-nowrap">
-                104 °C <span className="text-[#334155] font-medium">/ 115 °C</span>
+                {vehicle.coolantC} °C <span className="text-[#334155] font-medium">/ {vehicle.oilC} °C</span>
               </div>
             </div>
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                Turnout (0.6 km)
+                Turnout ({Math.max(0, 2.05 - vehicle.corridorKm).toFixed(1)} km)
               </div>
               <div className="font-mono-tech text-[11.5px] font-semibold text-[#0F172A] mt-0.5 whitespace-nowrap">
-                2m 00s
+                {liveAdvisory?.forecast
+                  ? `${Math.floor(liveAdvisory.forecast.turnoutEtaSec / 60)}m ${String(liveAdvisory.forecast.turnoutEtaSec % 60).padStart(2, "0")}s`
+                  : "2m 00s"}
               </div>
             </div>
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                110 °C (+1m 20s)
+                110 °C Breach
               </div>
               <div className="font-mono-tech text-[11.5px] font-semibold text-[#0F172A] mt-0.5 whitespace-nowrap">
-                3m 20s
+                {liveAdvisory?.forecast
+                  ? `${Math.floor(liveAdvisory.forecast.breachEtaSec / 60)}m ${String(liveAdvisory.forecast.breachEtaSec % 60).padStart(2, "0")}s`
+                  : "3m 20s"}
               </div>
             </div>
           </div>
 
           <div className="mt-2 flex items-center justify-between text-[11px] text-[#334155] px-0.5">
-            <span className="font-mono-tech font-medium">18 km/h</span>
-            <span className="font-mono-tech">Gear 4 (1,280 rpm)</span>
-            <span className="font-mono-tech font-medium">+7.8% grade</span>
+            <span className="font-mono-tech font-medium">{vehicle.speedKmh} km/h</span>
+            <span className="font-mono-tech">{vehicle.gearLabel}</span>
+            <span className="font-mono-tech font-medium">{vehicle.gradeLabel} grade</span>
           </div>
 
           <div className="mt-2">
@@ -162,6 +172,7 @@ export function DecisionCard({
               selectedOption4109={selectedOption4109}
               truck4088Reconnected={truck4088Reconnected}
               onHoverKm={onHoverKm}
+              liveForecast={liveAdvisory?.forecast ?? null}
             />
           </div>
 
@@ -184,13 +195,13 @@ export function DecisionCard({
                   Pull off at Ghat Turnout
                 </span>
                 <span className="font-mono-tech text-[11.5px] font-semibold text-[#0F172A] shrink-0">
-                  30m total
+                  17m total
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[#334155]">
-                <span>1/1 open (14:02); 2m drive + 20m cool + 8m</span>
+                <span>2m drive + 6.5m fast-idle (1,150 rpm) + 8.5m</span>
                 <span className="font-mono-tech text-[10.5px] text-[#0F766E] font-semibold shrink-0">
-                  99 °C
+                  107.6 °C peak
                 </span>
               </div>
             </button>
@@ -209,7 +220,7 @@ export function DecisionCard({
                   <span className="font-mono-tech text-[11.5px] mr-1.5 text-[#475569]">
                     B
                   </span>
-                  Hold Gear 3 (≤12 km/h) to Sakleshpur
+                  Downshift Gear 2 (1,780 rpm · ≤12 km/h)
                 </span>
                 <span className="font-mono-tech text-[11.5px] font-semibold text-[#334155] shrink-0">
                   15m total
@@ -217,7 +228,7 @@ export function DecisionCard({
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
                 <span className="text-[#92400E] font-medium">
-                  Thin 3 °C margin below 110 °C derate limit
+                  Fan +39% surge; thin 3 °C derate margin
                 </span>
                 <span className="font-mono-tech text-[10.5px] text-[#334155] shrink-0">
                   107 °C peak
@@ -229,21 +240,23 @@ export function DecisionCard({
           {/* Primary Hold-to-Send Obsidian Pill CTA */}
           <div className="mt-3">
             <HoldApproveButton
-              label={activeOption.ctaLabel}
+              label={advisoryPending4109 ? "Awaiting Condense Ledger..." : activeOption.ctaLabel}
               sentLabel={
                 selectedOption4109 === "layby1"
-                  ? "Lay-by 1 Advisory Sent"
-                  : "Gear 3 Advisory Sent"
+                  ? "Turnout Advisory Dispatched"
+                  : "Gear 2 Advisory Dispatched"
               }
               sent={advisorySent4109}
               onComplete={onSendAdvisory4109}
             />
             <div className="mt-1.5 text-center text-[11px] text-[#475569]">
-              {advisorySent4109
-                ? liveReceipt4109?.work_order_id
-                  ? `Ledger ${liveReceipt4109.work_order_id} (${liveReceipt4109.e2e_cmd_ms} ms e2e)`
-                  : "Sent to cab audio unit; awaiting driver confirmation"
-                : "Unsent advisory; hold 0.8s to dispatch (resume at ≤90 °C)"}
+              {advisoryPending4109
+                ? "Submitted to adelev8-labs_dispatch_commands_v1..."
+                : advisorySent4109
+                  ? liveReceipt4109?.work_order_id
+                    ? `Ledger ${liveReceipt4109.work_order_id} (${clientCmdRttMs ?? liveReceipt4109.e2e_cmd_ms} ms browser RTT)`
+                    : "Sent to cab audio unit; awaiting driver confirmation"
+                  : "Advisory only (no ECU actuation); hold 0.8s to dispatch"}
             </div>
           </div>
 

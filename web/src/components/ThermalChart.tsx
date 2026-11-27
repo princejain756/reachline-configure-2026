@@ -9,11 +9,14 @@ import {
   VehicleId,
 } from "@/lib/previewFixtures";
 
+import { LiveForecastData } from "@/lib/liveBridge";
+
 interface ThermalChartProps {
   vehicleId: VehicleId;
   selectedOption4109: Option4109Id;
   truck4088Reconnected: boolean;
   onHoverKm: (km: number | null) => void;
+  liveForecast?: LiveForecastData | null;
 }
 
 export function ThermalChart({
@@ -21,12 +24,14 @@ export function ThermalChart({
   selectedOption4109,
   truck4088Reconnected,
   onHoverKm,
+  liveForecast,
 }: ThermalChartProps) {
   if (vehicleId === "4109") {
     return (
       <ForecastChart4109
         selectedOption={selectedOption4109}
         onHoverKm={onHoverKm}
+        liveForecast={liveForecast}
       />
     );
   }
@@ -39,10 +44,13 @@ export function ThermalChart({
 function ForecastChart4109({
   selectedOption,
   onHoverKm,
+  liveForecast,
 }: {
   selectedOption: Option4109Id;
   onHoverKm: (km: number | null) => void;
+  liveForecast?: LiveForecastData | null;
 }) {
+  const activeForecast = liveForecast ?? FORECAST_4109;
   const W = 338;
   const H = 138;
   const padL = 34;
@@ -70,13 +78,13 @@ function ForecastChart4109({
 
   const isLaybyPrimary = selectedOption === "layby1";
   const laybyTop =
-    FORECAST_4109.layby1Approach[FORECAST_4109.layby1Approach.length - 1];
-  const laybyCool = FORECAST_4109.layby1PostCool[0];
+    activeForecast.layby1Approach[activeForecast.layby1Approach.length - 1];
+  const laybyCool = activeForecast.layby1PostCool[0];
   const laybyFinal =
-    FORECAST_4109.layby1PostCool[FORECAST_4109.layby1PostCool.length - 1];
+    activeForecast.layby1PostCool[activeForecast.layby1PostCool.length - 1];
   const breachEnd =
-    FORECAST_4109.current18Kmh[FORECAST_4109.current18Kmh.length - 1];
-  const gear3End = FORECAST_4109.gear3Alt[FORECAST_4109.gear3Alt.length - 1];
+    activeForecast.current18Kmh[activeForecast.current18Kmh.length - 1];
+  const gear3End = activeForecast.gear3Alt[activeForecast.gear3Alt.length - 1];
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -184,7 +192,7 @@ function ForecastChart4109({
         {isLaybyPrimary ? (
           <>
             <path
-              d={toPath(FORECAST_4109.gear3Alt)}
+              d={toPath(activeForecast.gear3Alt)}
               fill="none"
               stroke="#64748B"
               strokeWidth={1.5}
@@ -197,16 +205,16 @@ function ForecastChart4109({
               r={2.5}
               fill="#64748B"
             />
-            {/* Placed cleanly BELOW the descending Gear 3 curve (zero collision with 110 °C line!) */}
+            {/* Placed cleanly above descending curve at x=2.35 with zero line collision! */}
             <text
-              x={xOf(2.05)}
-              y={yOf(101.0)}
+              x={xOf(2.25)}
+              y={yOf(107.6)}
               textAnchor="middle"
-              fontSize="9.2"
+              fontSize="9"
               fill="#334155"
               fontWeight={500}
             >
-              Gear 3 (107 °C peak)
+              Gear 2 (107 °C peak)
             </text>
           </>
         ) : (
@@ -221,7 +229,7 @@ function ForecastChart4109({
               strokeDasharray="2 2"
             />
             <path
-              d={toPath(FORECAST_4109.layby1PostCool)}
+              d={toPath(activeForecast.layby1PostCool)}
               fill="none"
               stroke="#94A3B8"
               strokeWidth={1.35}
@@ -230,9 +238,9 @@ function ForecastChart4109({
           </>
         )}
 
-        {/* Crimson 18 km/h current trajectory -> breaches 110 °C at 1.0 km */}
+        {/* Crimson 18 km/h current trajectory -> breaches 110 °C */}
         <path
-          d={toPath(FORECAST_4109.current18Kmh)}
+          d={toPath(activeForecast.current18Kmh)}
           fill="none"
           stroke="#DC2626"
           strokeWidth={2}
@@ -253,30 +261,30 @@ function ForecastChart4109({
           fontWeight={600}
           fill="#B91C1C"
         >
-          18 km/h (1.0 km)
+          18 km/h ({breachEnd.km.toFixed(1)} km)
         </text>
 
         {/* Primary Selected Dispatch Option in signature Emerald-Teal */}
         {isLaybyPrimary ? (
           <>
             <path
-              d={toPath(FORECAST_4109.layby1Approach)}
+              d={toPath(activeForecast.layby1Approach)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.8}
               strokeLinecap="round"
             />
             <line
-              x1={xOf(0.6)}
+              x1={xOf(laybyTop.km)}
               y1={yOf(laybyTop.tempC) + 3.5}
-              x2={xOf(0.6)}
+              x2={xOf(laybyCool.km)}
               y2={yOf(laybyCool.tempC) - 3.5}
               stroke="#0D9488"
               strokeWidth={1.7}
               strokeDasharray="2.5 2"
             />
             <path
-              d={toPath(FORECAST_4109.layby1PostCool)}
+              d={toPath(activeForecast.layby1PostCool)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.2}
@@ -307,15 +315,15 @@ function ForecastChart4109({
               stroke="#FFFFFF"
               strokeWidth={1.2}
             />
-            {/* Cooldown + unified <=90 °C resume note placed right at Lay-by 0.6 where resume actually happens! */}
+            {/* Cooldown + unified <=90 °C resume note placed right at Ghat Turnout */}
             <text
               x={xOf(0.66)}
               y={yOf(84.6)}
-              fontSize="9.2"
+              fontSize="9"
               fontWeight={600}
               fill="#0F766E"
             >
-              20m cool → 88 °C (≤90 °C resume)
+              6.5m fast-idle → 88 °C (≤90 °C)
             </text>
             <text
               x={xOf(2.94)}
@@ -325,13 +333,13 @@ function ForecastChart4109({
               fontWeight={600}
               fill="#0F766E"
             >
-              99 °C at Sakleshpur
+              {Math.round(laybyFinal.tempC)} °C at Sakleshpur
             </text>
           </>
         ) : (
           <>
             <path
-              d={toPath(FORECAST_4109.gear3Alt)}
+              d={toPath(activeForecast.gear3Alt)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.6}

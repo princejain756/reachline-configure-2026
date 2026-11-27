@@ -252,22 +252,22 @@ export function CondenseTraceDrawer({
             <line
               x1="270"
               y1="27"
-              x2="338"
+              x2="342"
               y2="27"
               stroke="#0D9488"
               strokeWidth="1.7"
               markerEnd="url(#arrowTeal)"
             />
             <text
-              x="304"
-              y="20"
+              x="306"
+              y="18"
               textAnchor="middle"
               className="font-mono-tech"
-              fontSize="9"
+              fontSize="8.4"
               fontWeight="600"
               fill="#0F766E"
             >
-              {isQuarantined ? "Oil/Fuel 1 Hz" : "All 1 Hz"}
+              {isQuarantined ? "Oil/Fuel 1Hz" : "All 1 Hz"}
             </text>
 
             {/* Node 3: Clean Feed */}

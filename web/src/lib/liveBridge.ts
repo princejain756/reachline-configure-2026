@@ -41,16 +41,45 @@ export interface LiveReceipt {
   ledger_offset?: string;
 }
 
+export interface LiveForecastData {
+  breachKm: number;
+  breachEtaSec: number;
+  turnoutEtaSec: number;
+  marginSec: number;
+  current18Kmh: { km: number; tempC: number }[];
+  layby1Approach: { km: number; tempC: number }[];
+  layby1PostCool: { km: number; tempC: number }[];
+  gear3Alt: { km: number; tempC: number }[];
+}
+
 export interface LiveVehicleAdvisory {
   vehicle_id: "4109" | "4088" | "4012";
+  corridor_km?: number;
+  chainage_label?: string;
+  lateral_offset_m?: number;
+  speed_kmh?: number;
+  gear_label?: string;
+  grade_label?: string;
   coolant_c: number;
   oil_c: number;
   fuel_c: number;
   spn110_masked: boolean;
   stale_seconds: number;
   advisory_locked: boolean;
+  advisory_suppressed?: boolean;
   status_kind: "critical" | "locked" | "bay";
+  maneuver_phase?: string;
+  approved_work_order_id?: string | null;
   pipeline_e2e_ms: number;
+  forecast?: LiveForecastData | null;
+  observer_state?: {
+    ua_scale_est: number;
+    mass_est_t: number;
+    uncertainty_c: number;
+    rmse_c: number;
+    reordered_frames: number;
+    recovered_burst_frames: number;
+  };
   kafka_trace?: {
     raw_partition: number;
     raw_offset: string;
@@ -65,7 +94,8 @@ export interface LiveVehicleAdvisory {
   gate_metrics?: {
     dlq_count_vehicle: number;
     duplicates_dropped: number;
-    total_dlq: number;
+    total_rejected_dlq?: number;
+    total_spn_quarantine?: number;
   };
 }
 
@@ -91,6 +121,7 @@ export async function postBridgeCommand(
       | "approve_advisory"
       | "inject_fault_4088"
       | "restore_4088"
+      | "simulate_blackout_4088"
       | "inject_poison_frame"
       | "reset_scenario";
     vehicle_id?: string;

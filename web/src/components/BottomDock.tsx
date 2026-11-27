@@ -18,6 +18,7 @@ interface BottomDockProps {
   onRewind10s: () => void;
   onInjectFault: () => void;
   onInjectPoison?: () => void;
+  onSimulateBlackout?: () => void;
   liveConnected?: boolean;
   liveLatencyP50Ms?: number | null;
 }
@@ -36,6 +37,7 @@ export function BottomDock({
   onRewind10s,
   onInjectFault,
   onInjectPoison,
+  onSimulateBlackout,
   liveConnected = false,
   liveLatencyP50Ms = null,
 }: BottomDockProps) {
@@ -99,6 +101,18 @@ export function BottomDock({
             <Zap className="w-3 h-3" />
             <span>{is4088Faulted ? "Restore 4088" : "Inject 0xFE"}</span>
           </button>
+          {onSimulateBlackout && (
+            <button
+              type="button"
+              onClick={() => {
+                onSimulateBlackout();
+                setSimMenuOpen(false);
+              }}
+              className="h-[24px] px-2.5 rounded-[6px] bg-[#0F766E] hover:bg-[#115E59] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>Blackout Burst</span>
+            </button>
+          )}
           {onInjectPoison && (
             <button
               type="button"
@@ -225,7 +239,7 @@ export function BottomDock({
               : "bg-[#FFFFFF] border-[#CBD5E1] hover:bg-[#F8FAFC] text-[#1E293B]"
           }`}
         >
-          <span>Simulation</span>
+          <span>{liveConnected ? "Condense Live" : "Offline Replay"}</span>
           <ChevronDown className="w-3 h-3" strokeWidth={2} />
         </button>
       </footer>

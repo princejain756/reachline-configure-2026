@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { Kafka, logLevel } from "kafkajs";
+import { Kafka, logLevel, Partitioners } from "kafkajs";
 
 function loadEnvLocal() {
   const envPath = path.resolve(process.cwd(), "..", ".env.local");
@@ -43,7 +43,10 @@ const kafka = new Kafka({
 });
 
 const consumer = kafka.consumer({ groupId: GROUP_ID });
-const producer = kafka.producer({ allowAutoTopicCreation: false });
+const producer = kafka.producer({
+  allowAutoTopicCreation: false,
+  createPartitioner: Partitioners.DefaultPartitioner,
+});
 
 const state = {
   connected: false,
@@ -134,6 +137,7 @@ const ALLOWED_COMMANDS = new Set([
   "approve_advisory",
   "inject_fault_4088",
   "restore_4088",
+  "simulate_blackout_4088",
   "inject_poison_frame",
   "reset_scenario",
 ]);
@@ -280,9 +284,11 @@ async function startKafka() {
         state.offsets.norm = { p: payload.kafka_trace?.norm_partition, o: payload.kafka_trace?.norm_offset };
         state.offsets.reach = { p: partition, o: message.offset };
 
-        const e2e = Math.max(1, nowMs - Number(payload.t_sim_ms || nowMs));
-        state.latencySamplesMs.push(e2e);
-        if (state.latencySamplesMs.length > 20) state.latencySamplesMs.shift();
+        const hopMs = Number(payload.pipeline_e2e_ms);
+        if (Number.isFinite(hopMs) && hopMs >= 0 && hopMs < 30000) {
+          state.latencySamplesMs.push(hopMs);
+          if (state.latencySamplesMs.length > 300) state.latencySamplesMs.shift();
+        }
         if (payload.t_click_ms) {
           const cmdLat = Math.max(1, nowMs - Number(payload.t_click_ms));
           state.commandLatencySamplesMs.push(cmdLat);
@@ -313,8 +319,8 @@ async function startKafka() {
   });
 }
 
-server.listen(PORT, () => {
-  console.log(JSON.stringify({ service: "reachline-sse-bridge", event: "http_listening", port: PORT }));
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(JSON.stringify({ service: "reachline-sse-bridge", event: "http_listening", host: "0.0.0.0", port: PORT }));
 });
 
 startKafka().catch((err) => {
