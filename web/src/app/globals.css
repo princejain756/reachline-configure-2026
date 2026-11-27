@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+:root {
+  --surface-white: #ffffff;
+  --surface-mist: #dce6df;
+  --ink-primary: #12171a;
+  --ink-secondary: #536067;
+  --ink-muted: #7c8990;
+  --signal-teal: #0d9488;
+  --signal-crimson: #dc2626;
+  --signal-amber: #d97706;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--surface-mist);
+    color: var(--ink-primary);
+    font-family: var(--font-swiss), -apple-system, BlinkMacSystemFont, "Inter",
+      "Helvetica Neue", sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+.font-mono-tech {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Soft atmospheric floating cards (Set C signature depth — never harsh black borders) */
+.rl-float-card {
+  box-shadow:
+    0 22px 52px -14px rgba(15, 34, 26, 0.22),
+    0 4px 12px -2px rgba(15, 34, 26, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.72) inset;
+}
+
+.rl-float-dock {
+  box-shadow:
+    0 16px 38px -10px rgba(15, 34, 26, 0.22),
+    0 2px 8px rgba(15, 34, 26, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.78) inset;
+}
+
+.rl-float-chip {
+  box-shadow:
+    0 6px 18px -4px rgba(15, 34, 26, 0.16),
+    0 1px 3px rgba(15, 34, 26, 0.08);
+}
+
+/* MapLibre GL v5 Controls */
+.maplibregl-canvas {
+  outline: none;
+}
+
+.reachline-map-shell .maplibregl-ctrl-top-right {
+  top: 66px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.reachline-map-shell .maplibregl-ctrl-group {
+  margin: 0 !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 6px 18px -4px rgba(15, 34, 26, 0.16) !important;
+  overflow: hidden;
+}
+
+.reachline-map-shell .maplibregl-ctrl-group button {
+  width: 30px !important;
+  height: 30px !important;
+  border-top: 1px solid rgba(18, 23, 26, 0.07) !important;
+}
+
+.reachline-map-shell .maplibregl-ctrl-group button:first-child {
+  border-top: none !important;
+}
+
+.reachline-map-shell .maplibregl-ctrl-scale {
+  margin: 0 !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(6px);
+  border: 1.5px solid #2b3831 !important;
+  border-top: none !important;
+  color: #1f2b25 !important;
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace !important;
+  font-size: 10px !important;
+  font-weight: 500 !important;
+  line-height: 1.1 !important;
+  padding: 2px 7px 3px !important;
+}
+
+.rl-marker-wrap {
+  pointer-events: auto;
+  user-select: none;
+}

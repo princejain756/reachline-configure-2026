@@ -1,0 +1,122 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
+
+interface HoldApproveButtonProps {
+  label: string;
+  sentLabel: string;
+  sent: boolean;
+  onComplete: () => void;
+  holdMs?: number;
+}
+
+export function HoldApproveButton({
+  label,
+  sentLabel,
+  sent,
+  onComplete,
+  holdMs = 800,
+}: HoldApproveButtonProps) {
+  const [progress, setProgress] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  const startRef = useRef<number | null>(null);
+  const completedRef = useRef(false);
+
+  const stopHold = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    startRef.current = null;
+    if (!completedRef.current) {
+      setProgress(0);
+    }
+  }, []);
+
+  const startHold = useCallback(() => {
+    if (sent) return;
+    completedRef.current = false;
+    startRef.current = performance.now();
+
+    const tick = (now: number) => {
+      if (startRef.current === null) return;
+      const pct = Math.min(1, (now - startRef.current) / holdMs);
+      setProgress(pct);
+      if (pct >= 1) {
+        completedRef.current = true;
+        rafRef.current = null;
+        startRef.current = null;
+        onComplete();
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  }, [holdMs, onComplete, sent]);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!sent) {
+      completedRef.current = false;
+      setProgress(0);
+    }
+  }, [sent]);
+
+  if (sent) {
+    return (
+      <div className="h-[40px] w-full rounded-full bg-[#0D9488] text-[#FFFFFF] px-4 flex items-center justify-between text-[12.5px] font-medium select-none">
+        <span className="inline-flex items-center gap-2">
+          <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+          <span>{sentLabel}</span>
+        </span>
+        <span className="font-mono-tech text-[10.5px] text-[#CCFBF1] tracking-tight">
+          ACK pending
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onPointerDown={startHold}
+      onPointerUp={stopHold}
+      onPointerLeave={stopHold}
+      onPointerCancel={stopHold}
+      onKeyDown={(e) => {
+        if ((e.key === " " || e.key === "Enter") && !e.repeat) {
+          e.preventDefault();
+          startHold();
+        }
+      }}
+      onKeyUp={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          stopHold();
+        }
+      }}
+      className="relative h-[40px] w-full rounded-full bg-[#0F172A] hover:bg-[#1E293B] active:bg-[#090E1A] text-[#FFFFFF] px-4 overflow-hidden flex items-center justify-between transition-colors select-none cursor-pointer shadow-[0_6px_16px_-4px_rgba(15,23,42,0.34)]"
+    >
+      {/* Subtle linear hold progress sweep */}
+      <span
+        className="absolute inset-y-0 left-0 bg-[#0D9488] opacity-90 pointer-events-none"
+        style={{ width: `${Math.round(progress * 100)}%` }}
+        aria-hidden
+      />
+
+      <span className="relative z-10 text-[13px] font-medium tracking-[-0.01em] truncate">
+        {label}
+      </span>
+
+      <span className="relative z-10 shrink-0 ml-2 h-[22px] px-2 rounded-full bg-[#1E293B] border border-[#334155] font-mono-tech text-[10px] text-[#E2E8F0] inline-flex items-center">
+        Hold 0.8s
+      </span>
+    </button>
+  );
+}
