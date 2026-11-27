@@ -1,0 +1,13 @@
+{
+  "name": "reachline-configure-2026",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REACHLINE: Real-time active-duty thermal reach triage for NH-75 Shiradi Ghat (Configure 2026)",
+  "scripts": {
+    "demo": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "test": "npm --prefix pipeline test",
+    "setup-topics": "npm --prefix pipeline run setup-topics",
+    "bridge": "npm --prefix bridge start"
+  }
+}

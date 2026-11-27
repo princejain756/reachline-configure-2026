@@ -3,12 +3,16 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import { VehiclePreviewState } from "@/lib/previewFixtures";
+import { LiveMetrics, LiveVehicleAdvisory } from "@/lib/liveBridge";
 
 interface CondenseTraceDrawerProps {
   open: boolean;
   onClose: () => void;
   vehicle: VehiclePreviewState;
   truck4088Reconnected: boolean;
+  liveMetrics?: LiveMetrics | null;
+  liveAdvisory?: LiveVehicleAdvisory | null;
+  liveConnected?: boolean;
 }
 
 export function CondenseTraceDrawer({
@@ -16,6 +20,9 @@ export function CondenseTraceDrawer({
   onClose,
   vehicle,
   truck4088Reconnected,
+  liveMetrics,
+  liveAdvisory,
+  liveConnected = false,
 }: CondenseTraceDrawerProps) {
   const [inspectFrame, setInspectFrame] = useState<"fault" | "lastValid">(
     "fault"
@@ -27,6 +34,13 @@ export function CondenseTraceDrawer({
   const isQuarantined = vehicle.id === "4088" && !truck4088Reconnected;
   const showingValidSnapshot =
     isQuarantined && inspectFrame === "lastValid" && !!vehicle.j1939ValidBytes;
+
+  const liveNormPart = liveAdvisory?.kafka_trace?.norm_partition ?? liveMetrics?.offsets?.norm?.p ?? 0;
+  const liveNormOffset = liveAdvisory?.kafka_trace?.norm_offset ?? liveMetrics?.offsets?.norm?.o ?? null;
+  const liveDlqOffset = liveMetrics?.offsets?.dlq?.o ?? null;
+  const liveDlqTotal = liveAdvisory?.gate_metrics?.dlq_count_vehicle ?? liveMetrics?.dlq_total ?? 20;
+  const liveP50 = liveMetrics?.pipeline_latency?.p50_ms;
+  const liveP95 = liveMetrics?.pipeline_latency?.p95_ms;
 
   const displayBytes =
     vehicle.id === "4088" && truck4088Reconnected
@@ -47,14 +61,18 @@ export function CondenseTraceDrawer({
 
   const displayMeta = showingValidSnapshot
     ? showKafkaMeta
-      ? "Part 0  Offset 17,960 (clean.telem)  14:02:41"
+      ? `Part ${liveNormPart}  Offset ${liveNormOffset ?? "17,960"} (adelev8-labs_norm_telemetry_v1)`
       : "Last valid SPN 110 accepted at 14:02:41 IST"
     : isQuarantined
       ? showKafkaMeta
-        ? "Part 0  Offsets 94–113 (dlq.v1)  14:02:42–14:03:01"
-        : "SPN 110 masked (20×); SPN 174/175 forwarded live"
+        ? liveConnected && liveDlqOffset != null
+          ? `Part 0  Offset ${liveDlqOffset} (adelev8-labs_dlq_v1)  ${liveDlqTotal} masked`
+          : "Part 0  Offsets 94-113 (adelev8-labs_dlq_v1)  14:02:42-14:03:01"
+        : `SPN 110 masked (${liveDlqTotal}×); SPN 174/175 forwarded live`
       : showKafkaMeta
-        ? "Part 0  Offset 48,192 (clean.telem)  14:03:00"
+        ? liveConnected && liveNormOffset != null
+          ? `Part ${liveNormPart}  Offset ${liveNormOffset} (adelev8-labs_norm_telemetry_v1)`
+          : "Part 0  Offset 48,192 (adelev8-labs_norm_telemetry_v1)  14:03:00"
         : "All PGN 65262 signals accepted live (0 drops)";
 
   return (
@@ -91,7 +109,9 @@ export function CondenseTraceDrawer({
             {showKafkaMeta ? "Topics On" : "Show Topics"}
           </button>
           <span className="font-mono-tech text-[10.5px] text-[#334155]">
-            Gate p95: 4 ms
+            {liveConnected && liveP50 != null
+              ? `e2e p50 ${liveP50} ms / p95 ${liveP95 ?? liveP50} ms`
+              : "Gate p95: 4 ms"}
           </span>
           <button
             type="button"

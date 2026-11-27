@@ -11,6 +11,7 @@ import {
 } from "@/lib/previewFixtures";
 import { ThermalChart } from "@/components/ThermalChart";
 import { HoldApproveButton } from "@/components/HoldApproveButton";
+import { LiveReceipt } from "@/lib/liveBridge";
 
 interface DecisionCardProps {
   vehicle: VehiclePreviewState;
@@ -18,6 +19,7 @@ interface DecisionCardProps {
   onSelectOption4109: (opt: Option4109Id) => void;
   advisorySent4109: boolean;
   onSendAdvisory4109: () => void;
+  liveReceipt4109?: LiveReceipt | null;
   truck4088Reconnected: boolean;
   onHoverKm: (km: number | null) => void;
   onSelectVehicle: (id: VehicleId) => void;
@@ -32,6 +34,7 @@ export function DecisionCard({
   onSelectOption4109,
   advisorySent4109,
   onSendAdvisory4109,
+  liveReceipt4109,
   truck4088Reconnected,
   onHoverKm,
   onSelectVehicle,
@@ -237,7 +240,9 @@ export function DecisionCard({
             />
             <div className="mt-1.5 text-center text-[11px] text-[#475569]">
               {advisorySent4109
-                ? "Sent to cab audio unit; awaiting driver confirmation"
+                ? liveReceipt4109?.work_order_id
+                  ? `Ledger ${liveReceipt4109.work_order_id} (${liveReceipt4109.e2e_cmd_ms} ms e2e)`
+                  : "Sent to cab audio unit; awaiting driver confirmation"
                 : "Unsent advisory; hold 0.8s to dispatch (resume at ≤90 °C)"}
             </div>
           </div>

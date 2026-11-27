@@ -1,18 +1,25 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CORRIDOR_META,
   INITIAL_VEHICLES,
   Option4109Id,
   VehicleId,
+  VehiclePreviewState,
 } from "@/lib/previewFixtures";
+import {
+  getConfiguredBridgeUrl,
+  LiveBridgeState,
+  postBridgeCommand,
+} from "@/lib/liveBridge";
 import { DecisionCard } from "@/components/DecisionCard";
 import { CorridorMap } from "@/components/CorridorMap";
 import { CondenseTraceDrawer } from "@/components/CondenseTraceDrawer";
 import { BottomDock } from "@/components/BottomDock";
 
 export function ReachlineConsole() {
+  const bridgeUrl = useMemo(() => getConfiguredBridgeUrl(), []);
   const [selectedId, setSelectedId] = useState<VehicleId>("4109");
   const [selectedOption4109, setSelectedOption4109] =
     useState<Option4109Id>("layby1");
@@ -25,14 +32,139 @@ export function ReachlineConsole() {
   const [clockSeconds, setClockSeconds] = useState(
     CORRIDOR_META.baseClockSeconds
   );
+  const [live, setLive] = useState<LiveBridgeState>({
+    mode: bridgeUrl ? "live" : "offline",
+    connected: false,
+    bridgeUrl,
+    metrics: null,
+    vehicles: {},
+    receipts: {},
+  });
+  const idempotencyKeyRef = useRef<string>("");
+
+  // Live SSE subscription to Condense Kafka Bridge (when NEXT_PUBLIC_BRIDGE_URL is set)
+  useEffect(() => {
+    if (!bridgeUrl) return;
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource(`${bridgeUrl}/api/stream`);
+      es.addEventListener("snapshot", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          setLive({
+            mode: "live",
+            connected: Boolean(data.metrics?.connected),
+            bridgeUrl,
+            metrics: data.metrics || null,
+            vehicles: data.vehicles || {},
+            receipts: data.latest_receipts || {},
+          });
+          if (data.vehicles?.["4088"]) {
+            setTruck4088Reconnected(!data.vehicles["4088"].spn110_masked);
+          }
+          if (data.latest_receipts?.["4109"]?.status === "dispatched") {
+            setAdvisorySent4109(true);
+          }
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      });
+      es.addEventListener("advisory", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          const v = data.vehicle;
+          if (!v?.vehicle_id) return;
+          setLive((prev) => ({
+            ...prev,
+            mode: "live",
+            connected: true,
+            metrics: data.metrics || prev.metrics,
+            vehicles: { ...prev.vehicles, [v.vehicle_id]: v },
+          }));
+          if (v.vehicle_id === "4088") {
+            setTruck4088Reconnected(!v.spn110_masked);
+          }
+          const now = new Date();
+          const istSec =
+            ((now.getUTCHours() * 3600 +
+              now.getUTCMinutes() * 60 +
+              now.getUTCSeconds() +
+              19800) %
+              86400);
+          setClockSeconds(istSec);
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener("dlq", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          setLive((prev) => ({
+            ...prev,
+            metrics: data.metrics || prev.metrics,
+          }));
+        } catch {
+          // ignore
+        }
+      });
+      es.addEventListener("receipt", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          const rec = data.receipt;
+          if (!rec?.vehicle_id) return;
+          setLive((prev) => ({
+            ...prev,
+            metrics: data.metrics || prev.metrics,
+            receipts: { ...prev.receipts, [rec.vehicle_id]: rec },
+          }));
+          if (
+            rec.vehicle_id === "4109" &&
+            (rec.status === "dispatched" || rec.status === "deduplicated")
+          ) {
+            setAdvisorySent4109(true);
+          }
+        } catch {
+          // ignore
+        }
+      });
+      es.onerror = () => {
+        setLive((prev) => ({ ...prev, connected: false }));
+      };
+    } catch {
+      // Fallback cleanly to offline replay
+    }
+    return () => {
+      if (es) es.close();
+    };
+  }, [bridgeUrl]);
 
   useEffect(() => {
-    if (simPaused) return;
+    if (simPaused || live.connected) return;
     const id = window.setInterval(() => {
       setClockSeconds((s) => s + 1);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [simPaused]);
+  }, [simPaused, live.connected]);
+
+  const mergedVehicles = useMemo(() => {
+    const out: Record<VehicleId, VehiclePreviewState> = {
+      "4109": { ...INITIAL_VEHICLES["4109"] },
+      "4088": { ...INITIAL_VEHICLES["4088"] },
+      "4012": { ...INITIAL_VEHICLES["4012"] },
+    };
+    for (const id of ["4109", "4088", "4012"] as VehicleId[]) {
+      const lv = live.vehicles[id];
+      if (!lv) continue;
+      out[id] = {
+        ...out[id],
+        coolantC: lv.coolant_c ?? out[id].coolantC,
+        oilC: lv.oil_c ?? out[id].oilC,
+        staleSeconds: lv.stale_seconds ?? out[id].staleSeconds,
+        statusKind: lv.status_kind ?? out[id].statusKind,
+      };
+    }
+    return out;
+  }, [live.vehicles]);
 
   const handleSelectVehicle = (id: VehicleId) => {
     setSelectedId(id);
@@ -47,20 +179,56 @@ export function ReachlineConsole() {
   const handleSelectOption4109 = (opt: Option4109Id) => {
     setSelectedOption4109(opt);
     setAdvisorySent4109(false);
+    idempotencyKeyRef.current = "";
+  };
+
+  const handleSendAdvisory4109 = () => {
+    setAdvisorySent4109(true);
+    if (bridgeUrl && live.connected) {
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current = `4109:${selectedOption4109}:${Date.now()}`;
+      }
+      postBridgeCommand(bridgeUrl, {
+        type: "approve_advisory",
+        vehicle_id: "4109",
+        option_id: selectedOption4109,
+        idempotency_key: idempotencyKeyRef.current,
+      }).catch(() => {});
+    }
   };
 
   const handleInjectFault = () => {
-    setTruck4088Reconnected((prev) => !prev);
+    const nextReconnected = !truck4088Reconnected;
+    setTruck4088Reconnected(nextReconnected);
     setSelectedId("4088");
     setTraceOpen(true);
+    if (bridgeUrl && live.connected) {
+      postBridgeCommand(bridgeUrl, {
+        type: nextReconnected ? "restore_4088" : "inject_fault_4088",
+        vehicle_id: "4088",
+      }).catch(() => {});
+    }
   };
 
-  const activeVehicle = INITIAL_VEHICLES[selectedId];
+  const handleInjectPoison = () => {
+    setSelectedId("4088");
+    setTraceOpen(true);
+    if (bridgeUrl && live.connected) {
+      postBridgeCommand(bridgeUrl, {
+        type: "inject_poison_frame",
+        vehicle_id: "4088",
+      }).catch(() => {});
+    }
+  };
+
+  const activeVehicle = mergedVehicles[selectedId];
+  const liveAdvisory = live.vehicles[selectedId] ?? null;
+  const liveReceipt4109 = live.receipts["4109"] ?? null;
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#CFE4D3]">
       <CorridorMap
-        vehicles={INITIAL_VEHICLES}
+        vehicles={mergedVehicles}
         selectedId={selectedId}
         selectedOption4109={selectedOption4109}
         onSelectVehicle={handleSelectVehicle}
@@ -70,7 +238,7 @@ export function ReachlineConsole() {
         viewMode={viewMode}
       />
 
-      {/* Quiet floating top-right corridor identity chip (named endpoints + honest fleet count!) */}
+      {/* Quiet floating top-right corridor identity chip (named endpoints + honest fleet count + live/offline badge) */}
       <div className="pointer-events-none absolute top-5 right-5 z-20 h-[34px] rounded-full bg-[#FFFFFF]/92 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-chip px-3.5 inline-flex items-center gap-3 select-none">
         <div className="inline-flex items-center gap-2">
           <span className="h-[19px] w-[19px] rounded-[5px] bg-[#0F172A] text-[#FFFFFF] inline-flex items-center justify-center text-[10.5px] font-bold">
@@ -88,8 +256,13 @@ export function ReachlineConsole() {
           542 → 740 m
         </span>
         <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
-        <span className="text-[11px] text-[#334155] tabular-nums">
-          16 active (3 shown)
+        <span className="inline-flex items-center gap-1.5 text-[11px] text-[#334155] tabular-nums">
+          <span
+            className={`h-[7px] w-[7px] rounded-full ${
+              live.connected ? "bg-[#0D9488]" : "bg-[#64748B]"
+            }`}
+          />
+          {live.connected ? "Condense Live" : "16 active (3 shown)"}
         </span>
       </div>
 
@@ -98,7 +271,8 @@ export function ReachlineConsole() {
         selectedOption4109={selectedOption4109}
         onSelectOption4109={handleSelectOption4109}
         advisorySent4109={advisorySent4109}
-        onSendAdvisory4109={() => setAdvisorySent4109(true)}
+        onSendAdvisory4109={handleSendAdvisory4109}
+        liveReceipt4109={liveReceipt4109}
         truck4088Reconnected={truck4088Reconnected}
         onHoverKm={setHoveredKm}
         onSelectVehicle={handleSelectVehicle}
@@ -112,6 +286,9 @@ export function ReachlineConsole() {
         onClose={() => setTraceOpen(false)}
         vehicle={activeVehicle}
         truck4088Reconnected={truck4088Reconnected}
+        liveMetrics={live.metrics}
+        liveAdvisory={liveAdvisory}
+        liveConnected={live.connected}
       />
 
       <BottomDock
@@ -127,6 +304,9 @@ export function ReachlineConsole() {
         onTogglePause={() => setSimPaused((p) => !p)}
         onRewind10s={() => setClockSeconds((s) => s - 10)}
         onInjectFault={handleInjectFault}
+        onInjectPoison={live.connected ? handleInjectPoison : undefined}
+        liveConnected={live.connected}
+        liveLatencyP50Ms={live.metrics?.pipeline_latency.p50_ms ?? null}
       />
     </div>
   );

@@ -17,6 +17,9 @@ interface BottomDockProps {
   onTogglePause: () => void;
   onRewind10s: () => void;
   onInjectFault: () => void;
+  onInjectPoison?: () => void;
+  liveConnected?: boolean;
+  liveLatencyP50Ms?: number | null;
 }
 
 export function BottomDock({
@@ -32,6 +35,9 @@ export function BottomDock({
   onTogglePause,
   onRewind10s,
   onInjectFault,
+  onInjectPoison,
+  liveConnected = false,
+  liveLatencyP50Ms = null,
 }: BottomDockProps) {
   const [simMenuOpen, setSimMenuOpen] = useState(false);
   const is4088Faulted = !truck4088Reconnected;
@@ -93,6 +99,18 @@ export function BottomDock({
             <Zap className="w-3 h-3" />
             <span>{is4088Faulted ? "Restore 4088" : "Inject 0xFE"}</span>
           </button>
+          {onInjectPoison && (
+            <button
+              type="button"
+              onClick={() => {
+                onInjectPoison();
+                setSimMenuOpen(false);
+              }}
+              className="h-[24px] px-2.5 rounded-[6px] bg-[#B91C1C] hover:bg-[#991B1B] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>Inject DLQ</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -155,7 +173,11 @@ export function BottomDock({
               is4088Faulted ? "text-[#B45309]" : "text-[#0F766E]"
             }`}
           >
-            {is4088Faulted ? "1 fault" : "Live"}
+            {liveConnected && liveLatencyP50Ms != null
+              ? `${liveLatencyP50Ms} ms`
+              : is4088Faulted
+                ? "1 fault"
+                : "Live"}
           </span>
         </button>
 
