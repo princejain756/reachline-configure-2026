@@ -6,6 +6,7 @@ import { Check } from "lucide-react";
 interface HoldApproveButtonProps {
   label: string;
   sentLabel: string;
+  sentStatusBadge?: string;
   sent: boolean;
   onComplete: () => void;
   holdMs?: number;
@@ -14,6 +15,7 @@ interface HoldApproveButtonProps {
 export function HoldApproveButton({
   label,
   sentLabel,
+  sentStatusBadge = "ACK pending",
   sent,
   onComplete,
   holdMs = 800,
@@ -76,7 +78,7 @@ export function HoldApproveButton({
           <span>{sentLabel}</span>
         </span>
         <span className="font-mono-tech text-[10.5px] text-[#CCFBF1] tracking-tight">
-          ACK pending
+          {sentStatusBadge}
         </span>
       </div>
     );

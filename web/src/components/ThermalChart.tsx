@@ -17,6 +17,9 @@ interface ThermalChartProps {
   truck4088Reconnected: boolean;
   onHoverKm: (km: number | null) => void;
   liveForecast?: LiveForecastData | null;
+  staleSeconds4088?: number;
+  oilC4088?: number;
+  coolantC4012?: number;
 }
 
 export function ThermalChart({
@@ -25,6 +28,9 @@ export function ThermalChart({
   truck4088Reconnected,
   onHoverKm,
   liveForecast,
+  staleSeconds4088 = 20,
+  oilC4088 = 112,
+  coolantC4012 = 105,
 }: ThermalChartProps) {
   if (vehicleId === "4109") {
     return (
@@ -36,9 +42,15 @@ export function ThermalChart({
     );
   }
   if (vehicleId === "4088") {
-    return <HistoryChart4088 reconnected={truck4088Reconnected} />;
+    return (
+      <HistoryChart4088
+        reconnected={truck4088Reconnected}
+        staleSeconds={staleSeconds4088}
+        oilC={oilC4088}
+      />
+    );
   }
-  return <CooldownChart4012 />;
+  return <CooldownChart4012 coolantC={coolantC4012} />;
 }
 
 function ForecastChart4109({
@@ -77,6 +89,7 @@ function ForecastChart4109({
       .join(" ");
 
   const isLaybyPrimary = selectedOption === "layby1";
+  const startTempC = activeForecast.current18Kmh[0]?.tempC ?? 104;
   const laybyTop =
     activeForecast.layby1Approach[activeForecast.layby1Approach.length - 1];
   const laybyCool = activeForecast.layby1PostCool[0];
@@ -85,6 +98,9 @@ function ForecastChart4109({
   const breachEnd =
     activeForecast.current18Kmh[activeForecast.current18Kmh.length - 1];
   const gear3End = activeForecast.gear3Alt[activeForecast.gear3Alt.length - 1];
+  const gear2Peak = Math.max(...activeForecast.gear3Alt.map((p) => p.tempC));
+  const breachLabelLeft = breachEnd.km > 1.75;
+  const breachLabelY = Math.max(padT + 11, Math.min(H - padB - 20, yOf(breachEnd.tempC) - 5));
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -205,24 +221,23 @@ function ForecastChart4109({
               r={2.5}
               fill="#64748B"
             />
-            {/* Placed cleanly above descending curve at x=2.35 with zero line collision! */}
             <text
               x={xOf(2.25)}
-              y={yOf(107.6)}
+              y={Math.max(padT + 10, yOf(Math.min(108, gear2Peak)) - 2)}
               textAnchor="middle"
               fontSize="9"
               fill="#334155"
               fontWeight={500}
             >
-              Gear 2 (107 °C peak)
+              Gear 2 ({Math.round(gear2Peak)} °C peak)
             </text>
           </>
         ) : (
           <>
             <line
-              x1={xOf(0.6)}
+              x1={xOf(laybyTop.km)}
               y1={yOf(laybyTop.tempC)}
-              x2={xOf(0.6)}
+              x2={xOf(laybyCool.km)}
               y2={yOf(laybyCool.tempC)}
               stroke="#94A3B8"
               strokeWidth={1.2}
@@ -255,8 +270,9 @@ function ForecastChart4109({
           strokeWidth={1.3}
         />
         <text
-          x={xOf(breachEnd.km) + 6}
-          y={yOf(breachEnd.tempC) - 4}
+          x={breachLabelLeft ? xOf(breachEnd.km) - 7 : xOf(breachEnd.km) + 6}
+          y={breachLabelY}
+          textAnchor={breachLabelLeft ? "end" : "start"}
           fontSize="9.5"
           fontWeight={600}
           fill="#B91C1C"
@@ -361,15 +377,15 @@ function ForecastChart4109({
               fontWeight={600}
               fill="#0F766E"
             >
-              Gear 3 peak 107 °C → 102 °C
+              Gear 2 peak {Math.round(gear2Peak)} °C → {Math.round(gear3End.tempC)} °C
             </text>
           </>
         )}
 
-        {/* Exact start node (0.0 km, 104 °C) */}
+        {/* Exact start node (0.0 km, live startTempC) */}
         <circle
           cx={xOf(0)}
-          cy={yOf(104)}
+          cy={yOf(startTempC)}
           r={3.8}
           fill="#0F172A"
           stroke="#FFFFFF"
@@ -377,13 +393,13 @@ function ForecastChart4109({
         />
         <text
           x={xOf(0) + 5}
-          y={yOf(104) + 13}
+          y={Math.min(H - padB - 14, yOf(startTempC) + 13)}
           className="font-mono-tech"
           fontSize="9.5"
           fontWeight={600}
           fill="#0F172A"
         >
-          104 °C
+          {Math.round(startTempC)} °C
         </text>
 
         {/* X-axis labels */}
@@ -459,7 +475,15 @@ function ForecastChart4109({
   );
 }
 
-function HistoryChart4088({ reconnected }: { reconnected: boolean }) {
+function HistoryChart4088({
+  reconnected,
+  staleSeconds,
+  oilC,
+}: {
+  reconnected: boolean;
+  staleSeconds: number;
+  oilC: number;
+}) {
   // Strictly linear 61s window plotting BOTH dead SPN 110 Coolant (stops at 101 °C) AND live SPN 175 Oil (continues live to 112 °C)!
   const W = 338;
   const H = 152;
@@ -659,7 +683,7 @@ function HistoryChart4088({ reconnected }: { reconnected: boolean }) {
           fontWeight={600}
           fill="#1E40AF"
         >
-          SPN 175 Oil live → 112 °C
+          SPN 175 Oil live → {Math.round(oilC)} °C
         </text>
 
         {/* SPN 110 Coolant stopping cleanly at last valid 101 °C */}
@@ -719,7 +743,7 @@ function HistoryChart4088({ reconnected }: { reconnected: boolean }) {
               fontWeight={600}
               fill="#92400E"
             >
-              20 × 0xFE
+              {staleSeconds} × 0xFE
             </text>
           </g>
         ) : (
@@ -771,24 +795,25 @@ function HistoryChart4088({ reconnected }: { reconnected: boolean }) {
   );
 }
 
-function CooldownChart4012() {
+function CooldownChart4012({ coolantC }: { coolantC: number }) {
   const W = 338;
-  const H = 112;
+  const H = 118;
   const padL = 34;
   const padR = 8;
-  const padT = 14;
+  const padT = 16;
   const padB = 18;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const cur = Math.max(92, Math.min(108, Math.round(coolantC)));
   const pts = [
-    { m: 0, t: 97 },
-    { m: 3, t: 95 },
-    { m: 6, t: 93 },
-    { m: 9, t: 91 },
-    { m: 12, t: 89 },
+    { m: 0, t: Math.min(107, cur + 1) },
+    { m: 3, t: cur },
+    { m: 6, t: Math.max(92, cur - 3) },
+    { m: 9, t: Math.max(90, cur - 6) },
+    { m: 12, t: Math.max(88, cur - 9) },
   ];
   const xOf = (m: number) => padL + (m / 12) * plotW;
-  const yOf = (t: number) => padT + ((100 - t) / 14) * plotH;
+  const yOf = (t: number) => padT + ((108 - t) / 20) * plotH;
   const d = pts
     .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(p.m)} ${yOf(p.t)}`)
     .join(" ");
@@ -796,7 +821,7 @@ function CooldownChart4012() {
   return (
     <div className="w-full">
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block select-none">
-        {[88, 94, 100].map((t) => (
+        {[90, 98, 106].map((t) => (
           <g key={t}>
             <line
               x1={padL}
@@ -818,6 +843,27 @@ function CooldownChart4012() {
             </text>
           </g>
         ))}
+        {/* Legacy 104 C alarm line (suppressed because truck is parked in Neutral!) */}
+        <line
+          x1={padL}
+          y1={yOf(104)}
+          x2={W - padR}
+          y2={yOf(104)}
+          stroke="#DC2626"
+          strokeWidth={1.1}
+          strokeDasharray="3.5 3"
+          opacity={0.75}
+        />
+        <text
+          x={W - padR}
+          y={yOf(104) - 4}
+          textAnchor="end"
+          fontSize="8.8"
+          fontWeight={600}
+          fill="#B91C1C"
+        >
+          104 °C legacy alarm (suppressed)
+        </text>
         <path
           d={d}
           fill="none"
@@ -825,7 +871,17 @@ function CooldownChart4012() {
           strokeWidth={2.2}
           strokeLinecap="round"
         />
-        <circle cx={xOf(12)} cy={yOf(89)} r={3.6} fill="#0D9488" />
+        <circle cx={xOf(3)} cy={yOf(cur)} r={3.6} fill="#0F172A" stroke="#FFFFFF" strokeWidth={1.3} />
+        <text
+          x={xOf(3) + 6}
+          y={yOf(cur) + 12}
+          className="font-mono-tech"
+          fontSize="9.2"
+          fontWeight={600}
+          fill="#0F172A"
+        >
+          Now {cur} °C (Neutral)
+        </text>
         <text
           x={padL}
           y={H - 4}
@@ -833,7 +889,7 @@ function CooldownChart4012() {
           fontSize="9.2"
           fill="#334155"
         >
-          13:51
+          Engine off / Idle
         </text>
         <text
           x={W - padR}
@@ -843,7 +899,7 @@ function CooldownChart4012() {
           fontSize="9.2"
           fill="#334155"
         >
-          14:03 IST
+          +12m soak cool
         </text>
       </svg>
     </div>

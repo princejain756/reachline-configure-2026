@@ -45,29 +45,59 @@ export function ReachlineConsole() {
   });
   const idempotencyKeyRef = useRef<string>("");
 
-  // Live SSE subscription to Condense Kafka Bridge (when NEXT_PUBLIC_BRIDGE_URL is set)
+  // Live SSE subscription + automatic /api/state fallback if ingress buffers SSE
   useEffect(() => {
     if (!bridgeUrl) return;
     let es: EventSource | null = null;
+    let pollTimer: number | null = null;
+    let lastEventAt = 0;
+
+    const applySnapshot = (data: {
+      metrics?: LiveBridgeState["metrics"];
+      vehicles?: LiveBridgeState["vehicles"];
+      latest_receipts?: LiveBridgeState["receipts"];
+    }) => {
+      lastEventAt = Date.now();
+      setLive({
+        mode: "live",
+        connected: Boolean(data.metrics?.connected),
+        bridgeUrl,
+        metrics: data.metrics || null,
+        vehicles: data.vehicles || {},
+        receipts: data.latest_receipts || {},
+      });
+      if (data.vehicles?.["4088"]) {
+        setTruck4088Reconnected(!data.vehicles["4088"].spn110_masked);
+      }
+      if (data.vehicles?.["4109"]) {
+        setAdvisorySent4109(Boolean(data.vehicles["4109"].approved_work_order_id));
+      }
+      const now = new Date();
+      setClockSeconds(
+        (now.getUTCHours() * 3600 +
+          now.getUTCMinutes() * 60 +
+          now.getUTCSeconds() +
+          19800) %
+          86400
+      );
+    };
+
+    const fetchStateOnce = async () => {
+      try {
+        const res = await fetch(`${bridgeUrl}/api/state`, { cache: "no-store" });
+        if (res.ok) applySnapshot(await res.json());
+      } catch {
+        // stay in offline replay fallback cleanly
+      }
+    };
+
+    void fetchStateOnce();
+
     try {
       es = new EventSource(`${bridgeUrl}/api/stream`);
       es.addEventListener("snapshot", (ev) => {
         try {
-          const data = JSON.parse((ev as MessageEvent).data);
-          setLive({
-            mode: "live",
-            connected: Boolean(data.metrics?.connected),
-            bridgeUrl,
-            metrics: data.metrics || null,
-            vehicles: data.vehicles || {},
-            receipts: data.latest_receipts || {},
-          });
-          if (data.vehicles?.["4088"]) {
-            setTruck4088Reconnected(!data.vehicles["4088"].spn110_masked);
-          }
-          if (data.latest_receipts?.["4109"]?.status === "dispatched") {
-            setAdvisorySent4109(true);
-          }
+          applySnapshot(JSON.parse((ev as MessageEvent).data));
         } catch {
           // ignore malformed SSE chunk
         }
@@ -77,6 +107,7 @@ export function ReachlineConsole() {
           const data = JSON.parse((ev as MessageEvent).data);
           const v = data.vehicle;
           if (!v?.vehicle_id) return;
+          lastEventAt = Date.now();
           setLive((prev) => ({
             ...prev,
             mode: "live",
@@ -87,14 +118,17 @@ export function ReachlineConsole() {
           if (v.vehicle_id === "4088") {
             setTruck4088Reconnected(!v.spn110_masked);
           }
+          if (v.vehicle_id === "4109") {
+            setAdvisorySent4109(Boolean(v.approved_work_order_id));
+          }
           const now = new Date();
-          const istSec =
-            ((now.getUTCHours() * 3600 +
+          setClockSeconds(
+            (now.getUTCHours() * 3600 +
               now.getUTCMinutes() * 60 +
               now.getUTCSeconds() +
               19800) %
-              86400);
-          setClockSeconds(istSec);
+              86400
+          );
         } catch {
           // ignore
         }
@@ -102,6 +136,7 @@ export function ReachlineConsole() {
       es.addEventListener("dlq", (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data);
+          lastEventAt = Date.now();
           setLive((prev) => ({
             ...prev,
             metrics: data.metrics || prev.metrics,
@@ -115,6 +150,7 @@ export function ReachlineConsole() {
           const data = JSON.parse((ev as MessageEvent).data);
           const rec = data.receipt;
           if (!rec?.vehicle_id) return;
+          lastEventAt = Date.now();
           setLive((prev) => ({
             ...prev,
             metrics: data.metrics || prev.metrics,
@@ -138,13 +174,24 @@ export function ReachlineConsole() {
         }
       });
       es.onerror = () => {
-        setLive((prev) => ({ ...prev, connected: false }));
+        if (Date.now() - lastEventAt > 6000) {
+          setLive((prev) => ({ ...prev, connected: false }));
+        }
       };
     } catch {
-      // Fallback cleanly to offline replay
+      // Fallback cleanly to polling / offline replay
     }
+
+    // If SSE is buffered by ingress or drops, poll /api/state every 1.2s seamlessly
+    pollTimer = window.setInterval(() => {
+      if (Date.now() - lastEventAt > 2500) {
+        void fetchStateOnce();
+      }
+    }, 1200);
+
     return () => {
       if (es) es.close();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
     };
   }, [bridgeUrl]);
 

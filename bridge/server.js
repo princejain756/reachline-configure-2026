@@ -18,7 +18,7 @@ function loadEnvLocal() {
 }
 loadEnvLocal();
 
-const PORT = Number(process.env.BRIDGE_PORT || process.env.PORT || 3040);
+const PORT = Number(process.env.portNumber || process.env.PORT_NUMBER || process.env.BRIDGE_PORT || process.env.PORT || 3040);
 const BROKERS = (process.env.KAFKA_BROKERS || "20.219.168.118:9093").split(",").map((s) => s.trim()).filter(Boolean);
 const USERNAME = process.env.KAFKA_USERNAME || "adelev8-labs";
 const PASSWORD = process.env.KAFKA_PASSWORD || "";
@@ -26,7 +26,7 @@ const TOPIC_REACH = process.env.TOPIC_REACH || "adelev8-labs_reach_advisories_v1
 const TOPIC_DLQ = process.env.TOPIC_DLQ || "adelev8-labs_dlq_v1";
 const TOPIC_LEDGER = process.env.TOPIC_LEDGER || "adelev8-labs_dispatch_ledger_v1";
 const TOPIC_COMMANDS = process.env.TOPIC_COMMANDS || "adelev8-labs_dispatch_commands_v1";
-const GROUP_ID = process.env.BRIDGE_GROUP || "adelev8-labs_cg_sse_bridge_v1";
+const GROUP_ID = process.env.BRIDGE_GROUP || `adelev8-labs_cg_edge_${Date.now()}`;
 
 if (!PASSWORD) {
   console.error("[bridge] FATAL: KAFKA_PASSWORD is required");
@@ -152,9 +152,9 @@ const server = http.createServer(async (req, res) => {
 
   const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
-  if (req.method === "GET" && urlObj.pathname === "/api/health") {
+  if (req.method === "GET" && (urlObj.pathname === "/" || urlObj.pathname === "/api/health")) {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, service: "reachline-sse-bridge", ...getMetricsSnapshot() }));
+    res.end(JSON.stringify({ ok: true, service: "reachline-edge-api", ...getMetricsSnapshot() }));
     return;
   }
 
@@ -256,7 +256,7 @@ async function startKafka() {
   await consumer.connect();
   await consumer.subscribe({ topic: TOPIC_REACH, fromBeginning: false });
   await consumer.subscribe({ topic: TOPIC_DLQ, fromBeginning: false });
-  await consumer.subscribe({ topic: TOPIC_LEDGER, fromBeginning: false });
+  await consumer.subscribe({ topic: TOPIC_LEDGER, fromBeginning: true });
   state.connected = true;
   console.log(JSON.stringify({ service: "reachline-sse-bridge", event: "kafka_connected", brokers: BROKERS, group: GROUP_ID }));
 
@@ -289,8 +289,15 @@ async function startKafka() {
           state.latencySamplesMs.push(hopMs);
           if (state.latencySamplesMs.length > 300) state.latencySamplesMs.shift();
         }
-        if (payload.t_click_ms) {
-          const cmdLat = Math.max(1, nowMs - Number(payload.t_click_ms));
+        const recordedCmdMs = Number(payload.e2e_cmd_ms);
+        const liveCmdLat = payload.t_click_ms ? Math.max(1, nowMs - Number(payload.t_click_ms)) : null;
+        const cmdLat =
+          liveCmdLat !== null && liveCmdLat < 15000
+            ? liveCmdLat
+            : Number.isFinite(recordedCmdMs) && recordedCmdMs > 0
+              ? recordedCmdMs
+              : null;
+        if (cmdLat !== null) {
           state.commandLatencySamplesMs.push(cmdLat);
           if (state.commandLatencySamplesMs.length > 20) state.commandLatencySamplesMs.shift();
         }
@@ -308,8 +315,15 @@ async function startKafka() {
         state.receipts.unshift(entry);
         if (state.receipts.length > 25) state.receipts.pop();
         state.latestReceiptByVehicle[payload.vehicle_id] = entry;
-        if (payload.t_click_ms) {
-          const cmdLat = Math.max(1, nowMs - Number(payload.t_click_ms));
+        const recordedCmdMs = Number(payload.e2e_cmd_ms);
+        const liveCmdLat = payload.t_click_ms ? Math.max(1, nowMs - Number(payload.t_click_ms)) : null;
+        const cmdLat =
+          liveCmdLat !== null && liveCmdLat < 15000
+            ? liveCmdLat
+            : Number.isFinite(recordedCmdMs) && recordedCmdMs > 0
+              ? recordedCmdMs
+              : null;
+        if (cmdLat !== null) {
           state.commandLatencySamplesMs.push(cmdLat);
           if (state.commandLatencySamplesMs.length > 20) state.commandLatencySamplesMs.shift();
         }

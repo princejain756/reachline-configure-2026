@@ -37,7 +37,7 @@ export function updateLatestAdvisory(store, advisory) {
 
 const CAB_PREVIEWS = {
   layby1: "PULL OFF GHAT TURNOUT (KM 243.4) - FAST IDLE COOL TO <=90 C",
-  gear3: "SHIFT GEAR 3 <=12 KM/H TO SAKLESHPUR - MONITOR SPN 110",
+  gear3: "SHIFT GEAR 2 (1780 RPM, <=12 KM/H) TO SAKLESHPUR - MONITOR SPN 110",
 };
 
 export function processDispatchCommand(cmd, store, nowMs = Date.now()) {

@@ -155,12 +155,12 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
       },
       {
         id: "gear3",
-        title: "Hold Gear 3 (<=12 km/h) to Sakleshpur",
+        title: "Hold Gear 2 @ 1,780 rpm (<=12 km/h)",
         total_min: totalMinB,
         whole_maneuver_peak_c: Number(wholePeakB.toFixed(1)),
         arrival_temp_c: Number(t3.toFixed(1)),
         summary: `${Math.max(0, DERATE_LIMIT_C - wholePeakB).toFixed(1)} C margin below 110 C derate limit`,
-        cab_preview: "SHIFT GEAR 3 <=12 KM/H TO SAKLESHPUR - MONITOR SPN 110",
+        cab_preview: "SHIFT GEAR 2 (1780 RPM, <=12 KM/H) TO SAKLESHPUR - MONITOR SPN 110",
       },
     ],
   };
@@ -314,7 +314,7 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
     headline = `Cooling at Ghat Turnout (${Number(liveJ1939.coolant_c).toFixed(1)} C)`;
   } else if (maneuverPhase === "climbing_gear3" || maneuverPhase === "resumed_climb") {
     statusKind = "bay";
-    headline = `Advisory active (${maneuverPhase === "climbing_gear3" ? "Gear 3" : "Resumed climb"})`;
+    headline = `Advisory active (${maneuverPhase === "climbing_gear3" ? "Gear 2 @ 1,780 rpm" : "Resumed climb"})`;
     forecast = forwardIntegratePolicies({
       startKm: livePos.corridor_km,
       startCoolantC: liveJ1939.coolant_c ?? vState.lastValidCoolantC,

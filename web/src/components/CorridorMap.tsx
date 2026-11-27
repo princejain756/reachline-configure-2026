@@ -456,7 +456,7 @@ export function CorridorMap({
             ">
               <span style="width:7px;height:7px;border-radius:999px;background:#EF4444;display:inline-block;"></span>
               <span style="font-family:var(--font-jetbrains-mono),monospace;font-weight:700;">4109</span>
-              <span style="font-family:var(--font-jetbrains-mono),monospace;color:${isSelected ? "#FCA5A5" : "#DC2626"};font-weight:600;">104 °C</span>
+              <span style="font-family:var(--font-jetbrains-mono),monospace;color:${isSelected ? "#FCA5A5" : "#DC2626"};font-weight:600;">${Math.round(v4109.coolantC)} °C</span>
               ${isSelected ? `<span style="color:#5EEAD4;font-weight:600;font-size:10.5px;">↑ Uphill</span>` : ""}
             </div>
           </div>
@@ -477,7 +477,7 @@ export function CorridorMap({
               position:absolute;top:30px;left:50%;transform:translateX(-50%);
               background:#0F172A;color:#FFFFFF;border-radius:999px;padding:3px 9px;
               white-space:nowrap;font-family:var(--font-jetbrains-mono),monospace;font-size:11px;font-weight:600;
-            ">4109 104 °C</div>
+            ">4109 ${Math.round(v4109.coolantC)} °C</div>
           </div>
           `;
 
@@ -526,7 +526,7 @@ export function CorridorMap({
               <span style="color:${isSelected ? badgeColorDark : badgeColor};font-weight:600;margin-left:5px;">${badgeText}</span>
             </div>
             <div style="font-size:10px;color:${isSelected ? "#CBD5E1" : "#334155"};font-family:var(--font-jetbrains-mono),monospace;">
-              KM 242.5 ${isSelected ? "Oil 112 °C live" : "(658 m)"}
+              ${v4088.chainageLabel} ${isSelected ? `Oil ${Math.round(v4088.oilC)} °C live` : "(658 m)"}
             </div>
           </div>
         </div>
@@ -1276,6 +1276,33 @@ export function CorridorMap({
     truck4088Reconnected,
     traceOpen,
   ]);
+
+  // Live 1 Hz telemetry sync: smoothly move 3D trucks, route ribbons, and temperature pins WITHOUT re-flying the camera!
+  useEffect(() => {
+    const map = mapRef.current;
+    const geom = geomRef.current;
+    if (!map || !geom || !mapReadyRef.current) return;
+
+    const pt4109 = pointAtKm(geom, vehicles["4109"].corridorKm);
+    const pt4088 = pointAtKm(geom, vehicles["4088"].corridorKm);
+    const pt4012 = pointAtKm(geom, vehicles["4012"].corridorKm);
+    const [lon4012, lat4012] = offsetLateral(
+      pt4012.lon,
+      pt4012.lat,
+      pt4012.bearingDeg,
+      -18
+    );
+    truckPosesRef.current = [
+      { id: "4109", lon: pt4109.lon, lat: pt4109.lat, bearingDeg: pt4109.bearingDeg, gradePct: 7.8, fallbackElevM: pt4109.elevM, scaleFactor: 11.5 },
+      { id: "4088", lon: pt4088.lon, lat: pt4088.lat, bearingDeg: pt4088.bearingDeg, gradePct: 6.4, fallbackElevM: pt4088.elevM, scaleFactor: 11.0 },
+      { id: "4012", lon: lon4012, lat: lat4012, bearingDeg: pt4012.bearingDeg, gradePct: 0.0, fallbackElevM: pt4012.elevM, scaleFactor: 10.5 },
+    ];
+    syncRouteSources(map, geom, selectedId, selectedOption4109, truck4088Reconnected);
+    syncProjectedPins(map, geom, selectedId, selectedOption4109, truck4088Reconnected, viewMode);
+    if (viewMode === "2d") projectPins2D(map);
+    map.triggerRepaint();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehicles]);
 
   // Hover scrubber indicator on NH-75 synced from ThermalChart
   useEffect(() => {

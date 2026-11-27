@@ -135,7 +135,7 @@ export function DecisionCard({
                 Coolant / Oil
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#DC2626] mt-0.5 whitespace-nowrap">
-                {vehicle.coolantC} °C <span className="text-[#334155] font-medium">/ {vehicle.oilC} °C</span>
+                {Math.round(vehicle.coolantC)}° <span className="text-[#334155] font-medium">/ {Math.round(vehicle.oilC)} °C</span>
               </div>
             </div>
             <div className="px-2.5">
@@ -246,6 +246,13 @@ export function DecisionCard({
                   ? "Turnout Advisory Dispatched"
                   : "Gear 2 Advisory Dispatched"
               }
+              sentStatusBadge={
+                liveAdvisory?.maneuver_phase === "cooling_at_turnout"
+                  ? "Driver ACK · Cooling"
+                  : liveAdvisory?.maneuver_phase === "climbing_gear3"
+                    ? "Driver ACK · Gear 2"
+                    : "ACK pending"
+              }
               sent={advisorySent4109}
               onComplete={onSendAdvisory4109}
             />
@@ -286,7 +293,7 @@ export function DecisionCard({
               </h1>
               <p className="mt-1 text-[11.5px] text-[#334155] leading-snug">
                 {is4088Locked
-                  ? "SPN 110 coolant reporting 0xFE error since 14:02:42. Live oil backup active."
+                  ? "SPN 110 coolant reporting 0xFE error. Live SPN 175 oil backup active."
                   : "Valid SPN 110 coolant feed resumed (<1s). Advisory unlocked."}
               </p>
             </div>
@@ -296,7 +303,7 @@ export function DecisionCard({
                   is4088Locked ? "text-[#D97706]" : "text-[#0D9488]"
                 }`}
               >
-                {is4088Locked ? "20s" : "1s"}
+                {is4088Locked ? `${vehicle.staleSeconds}s` : "1s"}
               </div>
               <div className="text-[10px] text-[#475569] mt-0.5">
                 since valid
@@ -304,14 +311,14 @@ export function DecisionCard({
             </div>
           </div>
 
-          {/* Honest 2-Column Live Fallback Telemetry (SPN 175 Oil 112 °C stays LIVE via SPN-level masking!) */}
+          {/* Honest 2-Column Live Fallback Telemetry (SPN 175 Oil stays LIVE via SPN-level masking!) */}
           <div className="mt-2.5 grid grid-cols-2 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1.5">
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
                 GPS live (1 Hz)
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F172A] mt-0.5">
-                KM 242.5 (19 km/h)
+                {vehicle.chainageLabel} ({Math.round(vehicle.speedKmh)} km/h)
               </div>
             </div>
             <div className="px-2.5">
@@ -319,7 +326,7 @@ export function DecisionCard({
                 Backup Oil (SPN 175 live)
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F766E] mt-0.5">
-                112 °C (nominal)
+                {Math.round(vehicle.oilC)} °C (nominal)
               </div>
             </div>
           </div>
@@ -331,6 +338,8 @@ export function DecisionCard({
               selectedOption4109={selectedOption4109}
               truck4088Reconnected={truck4088Reconnected}
               onHoverKm={onHoverKm}
+              staleSeconds4088={vehicle.staleSeconds}
+              oilC4088={vehicle.oilC}
             />
           </div>
 
@@ -392,14 +401,14 @@ export function DecisionCard({
         </div>
       )}
 
-      {/* VIEW 3: 4012 PARKED AT BAY 1 */}
+      {/* VIEW 3: 4012 PARKED AT BAY 1 (HOT-SOAK SUPPRESSED CONTROL) */}
       {!is4109 && !is4088 && (
         <div className="mt-2.5">
           <h1 className="text-[21px] font-semibold tracking-[-0.025em] text-[#0F172A]">
-            Cooling at Bay 1 (89 °C)
+            Hot-soak suppressed ({Math.round(vehicle.coolantC)} °C)
           </h1>
-          <p className="mt-1 text-[12px] text-[#334155]">
-            Parked off-carriageway at KM 244.9. Oil 94 °C, ready in ~4m.
+          <p className="mt-1 text-[11.5px] text-[#334155] leading-snug">
+            Parked in Neutral at {vehicle.chainageLabel} ({Math.round(vehicle.speedKmh)} km/h, Oil {Math.round(vehicle.oilC)} °C). Legacy ≥104 °C red alarm suppressed (0 advisories).
           </p>
           <div className="mt-3">
             <ThermalChart
@@ -407,6 +416,7 @@ export function DecisionCard({
               selectedOption4109={selectedOption4109}
               truck4088Reconnected={truck4088Reconnected}
               onHoverKm={onHoverKm}
+              coolantC4012={vehicle.coolantC}
             />
           </div>
           <button
