@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { ChevronDown, Pause, Play, RotateCcw, Zap, Activity } from "lucide-react";
+import { ChevronDown, Pause, Play, RotateCcw, Zap, Activity, RefreshCw } from "lucide-react";
 import { VehicleId } from "@/lib/previewFixtures";
 
 interface BottomDockProps {
@@ -19,7 +19,10 @@ interface BottomDockProps {
   onInjectFault: () => void;
   onInjectPoison?: () => void;
   onSimulateBlackout?: () => void;
+  onResetScenario?: () => void;
   liveConnected?: boolean;
+  recordedActive?: boolean;
+  replayProgressLabel?: string | null;
   liveLatencyP50Ms?: number | null;
   coolantC4109?: number;
 }
@@ -39,7 +42,10 @@ export function BottomDock({
   onInjectFault,
   onInjectPoison,
   onSimulateBlackout,
+  onResetScenario,
   liveConnected = false,
+  recordedActive = false,
+  replayProgressLabel = null,
   liveLatencyP50Ms = null,
   coolantC4109 = 104,
 }: BottomDockProps) {
@@ -66,66 +72,87 @@ export function BottomDock({
 
   return (
     <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 select-none">
-      {/* Compact Sim Harness Popover */}
+      {/* Compact Sim / Replay Harness Popover */}
       {simMenuOpen && (
         <div className="absolute bottom-[56px] right-0 rounded-[12px] bg-[#141A1F]/96 backdrop-blur-md border border-[#2C3740] px-3 py-2.5 text-[#F8FAFC] shadow-[0_14px_34px_rgba(0,0,0,0.28)] flex items-center gap-2 whitespace-nowrap">
           <span className="font-mono-tech text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] pr-1">
-            SIM HARNESS
+            {liveConnected ? "LIVE SANDBOX" : recordedActive ? `RECORDED ${replayProgressLabel || ""}` : "OFFLINE"}
           </span>
-          <button
-            type="button"
-            onClick={onTogglePause}
-            className="h-[24px] px-2 rounded-[6px] bg-[#24303A] hover:bg-[#31414F] text-[11px] inline-flex items-center gap-1 cursor-pointer"
-          >
-            {simPaused ? (
-              <Play className="w-3 h-3 fill-current" />
-            ) : (
-              <Pause className="w-3 h-3 fill-current" />
-            )}
-            <span>{simPaused ? "Play" : "Pause"}</span>
-          </button>
-          <button
-            type="button"
-            onClick={onRewind10s}
-            className="h-[24px] px-2 rounded-[6px] bg-[#24303A] hover:bg-[#31414F] font-mono-tech text-[10.5px] inline-flex items-center gap-1 cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>−10s</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onInjectFault();
-              setSimMenuOpen(false);
-            }}
-            className="h-[24px] px-2.5 rounded-[6px] bg-[#D97706] hover:bg-[#B45309] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-          >
-            <Zap className="w-3 h-3" />
-            <span>{is4088Faulted ? "Restore 4088" : "Inject 0xFE"}</span>
-          </button>
-          {onSimulateBlackout && (
-            <button
-              type="button"
-              onClick={() => {
-                onSimulateBlackout();
-                setSimMenuOpen(false);
-              }}
-              className="h-[24px] px-2.5 rounded-[6px] bg-[#0F766E] hover:bg-[#115E59] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>Blackout Burst</span>
-            </button>
+          {!liveConnected && (
+            <>
+              <button
+                type="button"
+                onClick={onTogglePause}
+                className="h-[24px] px-2 rounded-[6px] bg-[#24303A] hover:bg-[#31414F] text-[11px] inline-flex items-center gap-1 cursor-pointer"
+              >
+                {simPaused ? (
+                  <Play className="w-3 h-3 fill-current" />
+                ) : (
+                  <Pause className="w-3 h-3 fill-current" />
+                )}
+                <span>{simPaused ? "Play" : "Pause"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRewind10s}
+                className="h-[24px] px-2 rounded-[6px] bg-[#24303A] hover:bg-[#31414F] font-mono-tech text-[10.5px] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>−10s</span>
+              </button>
+            </>
           )}
-          {onInjectPoison && (
-            <button
-              type="button"
-              onClick={() => {
-                onInjectPoison();
-                setSimMenuOpen(false);
-              }}
-              className="h-[24px] px-2.5 rounded-[6px] bg-[#B91C1C] hover:bg-[#991B1B] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
-            >
-              <span>Inject DLQ</span>
-            </button>
+          {liveConnected && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onInjectFault();
+                  setSimMenuOpen(false);
+                }}
+                className="h-[24px] px-2.5 rounded-[6px] bg-[#D97706] hover:bg-[#B45309] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Zap className="w-3 h-3" />
+                <span>{is4088Faulted ? "Restore 4088" : "Inject 0xFE"}</span>
+              </button>
+              {onSimulateBlackout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSimulateBlackout();
+                    setSimMenuOpen(false);
+                  }}
+                  className="h-[24px] px-2.5 rounded-[6px] bg-[#0F766E] hover:bg-[#115E59] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Blackout Burst</span>
+                </button>
+              )}
+              {onInjectPoison && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onInjectPoison();
+                    setSimMenuOpen(false);
+                  }}
+                  className="h-[24px] px-2.5 rounded-[6px] bg-[#B91C1C] hover:bg-[#991B1B] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>Inject Bad Hex</span>
+                </button>
+              )}
+              {onResetScenario && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetScenario();
+                    setSimMenuOpen(false);
+                  }}
+                  className="h-[24px] px-2 rounded-[6px] bg-[#334155] hover:bg-[#475569] text-[#FFFFFF] font-mono-tech text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Reset</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       )}
@@ -141,17 +168,23 @@ export function BottomDock({
                 type="button"
                 data-vehicle-tab={t.id}
                 onClick={() => onSelectVehicle(t.id)}
-                className={`h-[32px] px-3 rounded-full inline-flex items-center gap-2 text-[12px] transition-all cursor-pointer ${
+                className={`h-[32px] px-3 rounded-full inline-flex items-center gap-2 text-[12px] cursor-pointer ${
                   active
                     ? "bg-[#0F172A] text-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.22)]"
-                    : "bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#1E293B]"
+                    : "bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A]"
                 }`}
               >
-                <span className="font-mono-tech font-semibold">{t.id}</span>
+                <span
+                  className={`font-mono-tech font-semibold ${
+                    active ? "text-[#FFFFFF]" : "text-[#0F172A]"
+                  }`}
+                >
+                  {t.id}
+                </span>
                 <span
                   className={`text-[11px] font-medium ${
                     active
-                      ? "text-[#CBD5E1]"
+                      ? "text-[#E2E8F0]"
                       : t.accent === "amber"
                         ? "text-[#B45309]"
                         : t.accent === "crimson"
@@ -191,9 +224,11 @@ export function BottomDock({
           >
             {liveConnected && liveLatencyP50Ms != null
               ? `${liveLatencyP50Ms} ms`
-              : is4088Faulted
-                ? "1 fault"
-                : "Live"}
+              : recordedActive
+                ? "Recorded"
+                : is4088Faulted
+                  ? "1 fault"
+                  : "Offline"}
           </span>
         </button>
 
@@ -231,7 +266,7 @@ export function BottomDock({
           </button>
         </div>
 
-        {/* Compact Simulation Popover Toggle */}
+        {/* Compact Simulation / Replay Popover Toggle */}
         <button
           type="button"
           onClick={() => setSimMenuOpen((o) => !o)}
@@ -241,7 +276,13 @@ export function BottomDock({
               : "bg-[#FFFFFF] border-[#CBD5E1] hover:bg-[#F8FAFC] text-[#1E293B]"
           }`}
         >
-          <span>{liveConnected ? "Condense Live" : "Offline Replay"}</span>
+          <span>
+            {liveConnected
+              ? "Condense Live"
+              : recordedActive
+                ? "Recorded Run"
+                : "Offline"}
+          </span>
           <ChevronDown className="w-3 h-3" strokeWidth={2} />
         </button>
       </footer>

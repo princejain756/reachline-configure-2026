@@ -1,5 +1,11 @@
 import { Kafka, logLevel, Partitioners } from "kafkajs";
-import { createLedgerStore, hydrateLedgerRecord, updateLatestAdvisory, processDispatchCommand } from "./logic.js";
+import {
+  createLedgerStore,
+  hydrateLedgerRecord,
+  updateLatestAdvisory,
+  evaluateDispatchCommand,
+  commitLedgerEvaluation,
+} from "./logic.js";
 
 const BROKERS = (process.env.KAFKA_BROKERS || "20.219.168.118:9093").split(",").map((s) => s.trim()).filter(Boolean);
 const USERNAME = process.env.KAFKA_USERNAME || "adelev8-labs";
@@ -31,59 +37,78 @@ const consumer = kafka.consumer({ groupId: GROUP_ID });
 const store = createLedgerStore();
 let shuttingDown = false;
 
-// Pod-kill durability: replay entire dispatch_ledger_v1 from offset 0 before accepting commands!
+// Fail-closed pod-kill durability: replay EVERY non-empty partition of dispatch_ledger_v1 through its captured high-water offset
+// BEFORE accepting any dispatch commands! Throws on broker/offset read failure so startup retries safely.
 async function replayLedgerHistory() {
   const admin = kafka.admin();
-  let highWater = 0;
+  let targets = new Map(); // partition -> targetLastOffset (BigInt)
   try {
     await admin.connect();
     const parts = await admin.fetchTopicOffsets(TOPIC_LEDGER);
-    highWater = parts.reduce((sum, p) => sum + Math.max(0, Number(p.high) - Number(p.low)), 0);
-  } catch {
-    return;
+    for (const p of parts) {
+      const low = BigInt(p.low || "0");
+      const high = BigInt(p.high || "0");
+      if (high > low) {
+        targets.set(Number(p.partition), high - 1n);
+      }
+    }
   } finally {
     await admin.disconnect().catch(() => {});
   }
-  if (highWater === 0) {
-    console.log(JSON.stringify({ stage: "reachline-ledger", event: "hydrated_ledger", replayed: 0 }));
+
+  if (targets.size === 0) {
+    console.log(JSON.stringify({ stage: "reachline-ledger", event: "hydrated_ledger", replayed: 0, partitions: 0, restored_keys: 0 }));
     return;
   }
 
   const replayGroup = `adelev8-labs_cg_ledger_replay_${Date.now()}`;
   const replayConsumer = kafka.consumer({ groupId: replayGroup });
+  const reached = new Set();
   let seen = 0;
   const started = Date.now();
+
   try {
     await replayConsumer.connect();
     await replayConsumer.subscribe({ topic: TOPIC_LEDGER, fromBeginning: true });
-    await new Promise((resolve) => {
-      let idleTimer = setTimeout(resolve, 2500);
+    await new Promise((resolve, reject) => {
+      const hardTimeout = setTimeout(() => {
+        reject(new Error(`Ledger replay incomplete after 20s (${reached.size}/${targets.size} partitions caught up)`));
+      }, 20_000);
+
       replayConsumer.run({
-        eachMessage: async ({ message }) => {
+        eachMessage: async ({ partition, message }) => {
           seen += 1;
-          clearTimeout(idleTimer);
           if (message.value) {
             try {
               hydrateLedgerRecord(store, JSON.parse(message.value.toString("utf8")));
             } catch {
-              // ignore
+              // ignore non-JSON record
             }
           }
-          if (seen >= highWater) {
-            resolve();
-          } else {
-            idleTimer = setTimeout(resolve, 1200);
+          const target = targets.get(Number(partition));
+          if (target !== undefined && BigInt(message.offset) >= target) {
+            reached.add(Number(partition));
+            if (reached.size >= targets.size) {
+              clearTimeout(hardTimeout);
+              resolve();
+            }
           }
         },
-      }).catch(resolve);
+      }).catch((err) => {
+        clearTimeout(hardTimeout);
+        reject(err);
+      });
     });
   } finally {
     await replayConsumer.disconnect().catch(() => {});
   }
+
+  const targetSummary = Object.fromEntries(Array.from(targets.entries()).map(([p, o]) => [String(p), o.toString()]));
   console.log(JSON.stringify({
     stage: "reachline-ledger",
     event: "hydrated_ledger",
     replayed: seen,
+    target_offsets: targetSummary,
     restored_keys: store.processedKeys.size,
     ms: Date.now() - started,
   }));
@@ -98,7 +123,7 @@ async function main() {
       await consumer.connect();
       await consumer.subscribe({ topic: TOPIC_REACH, fromBeginning: false });
       await consumer.subscribe({ topic: TOPIC_COMMANDS, fromBeginning: false });
-      console.log(JSON.stringify({ stage: "reachline-ledger", event: "started", topics: [TOPIC_REACH, TOPIC_COMMANDS], out: TOPIC_LEDGER, group: GROUP_ID }));
+      console.log(JSON.stringify({ stage: "reachline-ledger", event: "started", topics: [TOPIC_REACH, TOPIC_COMMANDS], out: TOPIC_LEDGER, group: GROUP_ID, hydrated_keys: store.processedKeys.size }));
 
       await consumer.run({
         autoCommit: true,
@@ -115,20 +140,27 @@ async function main() {
             return;
           }
           if (topic === TOPIC_COMMANDS) {
-            const receipt = processDispatchCommand(parsed, store, Date.now());
-            if (!receipt) return;
-            await producer.send({
+            const evaluation = evaluateDispatchCommand(parsed, store, Date.now());
+            if (!evaluation) return;
+            const { receipt } = evaluation;
+            // Write-after-ack guarantee: publish to Kafka with acks=-1 FIRST, then commit in-memory store!
+            const sent = await producer.send({
               topic: TOPIC_LEDGER,
               acks: -1,
               messages: [{ key: String(receipt.vehicle_id || "unknown"), value: JSON.stringify(receipt) }],
             });
+            commitLedgerEvaluation(store, evaluation);
             console.log(JSON.stringify({
               stage: "reachline-ledger",
               event: "ledger_written",
               status: receipt.status,
               work_order_id: receipt.work_order_id,
+              idempotency_key: receipt.idempotency_key,
               vehicle: receipt.vehicle_id,
+              option_id: receipt.option_id,
               reason: receipt.reason || null,
+              partition: sent?.[0]?.partition ?? null,
+              offset: sent?.[0]?.baseOffset ?? null,
               e2e_cmd_ms: receipt.e2e_cmd_ms,
             }));
           }

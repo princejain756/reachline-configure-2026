@@ -33,7 +33,7 @@ const store = createReachStore();
 let count = 0;
 let shuttingDown = false;
 
-// Pod-kill recovery: seek back 90s by Kafka timestamp on startup to hydrate 61s window & RLS observer!
+// Pod-kill recovery: one-shot seek back 90s by Kafka timestamp on startup to hydrate 61s window & RLS observer!
 async function seekBackWindow(secondsBack = 90) {
   try {
     await admin.connect();
@@ -57,7 +57,10 @@ async function main() {
       await consumer.subscribe({ topic: TOPIC_NORM, fromBeginning: false });
       console.log(JSON.stringify({ stage: "reachline-reach", event: "started", in: TOPIC_NORM, out: TOPIC_REACH, group: GROUP_ID, hydrate_parts: hydrateOffsets.length }));
 
+      let hasBootSeeked = false;
       consumer.on(consumer.events.GROUP_JOIN, () => {
+        if (hasBootSeeked) return;
+        hasBootSeeked = true;
         for (const o of hydrateOffsets) {
           if (o.offset && Number(o.offset) >= 0) {
             try {
@@ -107,6 +110,7 @@ async function main() {
               ua_est: res.advisory.observer_state.ua_scale_est,
               mass_est_t: res.advisory.observer_state.mass_est_t,
               status: res.advisory.status_kind,
+              rec: res.advisory.forecast?.recommended_option_id || null,
               locked: res.advisory.advisory_locked,
               pipeline_e2e_ms: res.advisory.pipeline_e2e_ms,
             }));

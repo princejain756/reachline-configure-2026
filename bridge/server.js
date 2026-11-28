@@ -63,14 +63,16 @@ const state = {
     dlq: null,
     ledger: null,
   },
-  latencySamplesMs: [], // rolling last 20 pipeline e2e latencies
-  commandLatencySamplesMs: [], // rolling last 20 click-to-receipt latencies
+  c1ToC3LatencyMs: [],      // Strictly C1 t_sim_ms -> C3 t_reach_ms
+  c1ToC5LatencyMs: [],      // Strictly C1 t_sim_ms -> C5 receipt wall time
+  commandLatencySamplesMs: [], // Strictly live TOPIC_LEDGER receipts only (never mixed with advisories!)
   messagesConsumed: 0,
 };
 
 const sseClients = new Set();
 const rateLimitMap = new Map();
 let dailyCommands = 0;
+let dailyCommandsDay = new Date().toISOString().slice(0, 10);
 
 function percentile(arr, p) {
   if (!arr.length) return null;
@@ -79,28 +81,26 @@ function percentile(arr, p) {
   return sorted[idx];
 }
 
+function summarizeLatency(arr) {
+  return {
+    n: arr.length,
+    last_ms: arr.length ? arr[arr.length - 1] : null,
+    p50_ms: percentile(arr, 50),
+    p95_ms: percentile(arr, 95),
+    min_ms: arr.length ? Math.min(...arr) : null,
+    max_ms: arr.length ? Math.max(...arr) : null,
+  };
+}
+
 function getMetricsSnapshot() {
-  const e2e = state.latencySamplesMs;
-  const cmd = state.commandLatencySamplesMs;
   return {
     connected: state.connected,
     messages_consumed: state.messagesConsumed,
     dlq_total: state.dlqTotal,
     offsets: state.offsets,
-    pipeline_latency: {
-      n: e2e.length,
-      last_ms: e2e.length ? e2e[e2e.length - 1] : null,
-      p50_ms: percentile(e2e, 50),
-      p95_ms: percentile(e2e, 95),
-      min_ms: e2e.length ? Math.min(...e2e) : null,
-      max_ms: e2e.length ? Math.max(...e2e) : null,
-    },
-    command_latency: {
-      n: cmd.length,
-      last_ms: cmd.length ? cmd[cmd.length - 1] : null,
-      p50_ms: percentile(cmd, 50),
-      p95_ms: percentile(cmd, 95),
-    },
+    pipeline_latency: summarizeLatency(state.c1ToC3LatencyMs), // C1 -> C3
+    c1_to_c5_latency: summarizeLatency(state.c1ToC5LatencyMs), // C1 -> C5 edge arrival
+    command_latency: summarizeLatency(state.commandLatencySamplesMs), // Live ledger receipt only
   };
 }
 
@@ -153,8 +153,9 @@ const server = http.createServer(async (req, res) => {
   const urlObj = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
   if (req.method === "GET" && (urlObj.pathname === "/" || urlObj.pathname === "/api/health")) {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, service: "reachline-edge-api", ...getMetricsSnapshot() }));
+    const healthy = state.connected;
+    res.writeHead(healthy ? 200 : 503, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: healthy, service: "reachline-edge-api", ...getMetricsSnapshot() }));
     return;
   }
 
@@ -178,6 +179,12 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && urlObj.pathname === "/api/command") {
+    const today = new Date().toISOString().slice(0, 10);
+    if (today !== dailyCommandsDay) {
+      dailyCommandsDay = today;
+      dailyCommands = 0;
+    }
+
     const ip = req.socket.remoteAddress || "unknown";
     const now = Date.now();
     const last = rateLimitMap.get(ip) || 0;
@@ -208,16 +215,26 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (!state.connected) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, error: "kafka_disconnected" }));
+      return;
+    }
+
     dailyCommands += 1;
     const traceId = `ui_${now}_${Math.floor(Math.random() * 1000)}`;
     const vehicleId = ["4109", "4088", "4012"].includes(String(parsed.vehicle_id)) ? String(parsed.vehicle_id) : "4109";
     const optionId = parsed.option_id === "gear3" ? "gear3" : "layby1";
+    const idempotencyKey = typeof parsed.idempotency_key === "string" && parsed.idempotency_key.length > 0
+      ? parsed.idempotency_key
+      : `${vehicleId}:${optionId}:${traceId}`;
     const commandPayload = {
       schema_version: "reachline.command.v1",
       type: parsed.type,
       vehicle_id: vehicleId,
       option_id: optionId,
-      idempotency_key: parsed.idempotency_key || `${vehicleId}:${optionId}:${traceId}`,
+      run_id: typeof parsed.run_id === "string" ? parsed.run_id : undefined,
+      idempotency_key: idempotencyKey,
       trace_id: traceId,
       t_click_ms: now,
     };
@@ -229,7 +246,7 @@ const server = http.createServer(async (req, res) => {
         messages: [{ key: vehicleId, value: JSON.stringify(commandPayload) }],
       });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, trace_id: traceId, t_click_ms: now }));
+      res.end(JSON.stringify({ ok: true, trace_id: traceId, idempotency_key: idempotencyKey, t_click_ms: now }));
     } catch (err) {
       res.writeHead(502, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -274,6 +291,15 @@ async function startKafka() {
       state.messagesConsumed += 1;
 
       if (topic === TOPIC_REACH) {
+        const existing = state.vehicles[payload.vehicle_id];
+        // Enforce monotonic event-time ordering per run_id so stale arrivals never flicker UI backwards
+        if (
+          existing &&
+          existing.run_id === payload.run_id &&
+          Number(payload.event_time_ms || 0) < Number(existing.event_time_ms || 0)
+        ) {
+          return;
+        }
         state.vehicles[payload.vehicle_id] = {
           ...payload,
           reach_partition: partition,
@@ -284,22 +310,15 @@ async function startKafka() {
         state.offsets.norm = { p: payload.kafka_trace?.norm_partition, o: payload.kafka_trace?.norm_offset };
         state.offsets.reach = { p: partition, o: message.offset };
 
-        const hopMs = Number(payload.pipeline_e2e_ms);
-        if (Number.isFinite(hopMs) && hopMs >= 0 && hopMs < 30000) {
-          state.latencySamplesMs.push(hopMs);
-          if (state.latencySamplesMs.length > 300) state.latencySamplesMs.shift();
+        const c1c3 = Number(payload.pipeline_e2e_ms);
+        if (Number.isFinite(c1c3) && c1c3 >= 0 && c1c3 < 30000) {
+          state.c1ToC3LatencyMs.push(c1c3);
+          if (state.c1ToC3LatencyMs.length > 300) state.c1ToC3LatencyMs.shift();
         }
-        const recordedCmdMs = Number(payload.e2e_cmd_ms);
-        const liveCmdLat = payload.t_click_ms ? Math.max(1, nowMs - Number(payload.t_click_ms)) : null;
-        const cmdLat =
-          liveCmdLat !== null && liveCmdLat < 15000
-            ? liveCmdLat
-            : Number.isFinite(recordedCmdMs) && recordedCmdMs > 0
-              ? recordedCmdMs
-              : null;
-        if (cmdLat !== null) {
-          state.commandLatencySamplesMs.push(cmdLat);
-          if (state.commandLatencySamplesMs.length > 20) state.commandLatencySamplesMs.shift();
+        const c1c5 = payload.t_sim_ms ? Math.max(0, nowMs - Number(payload.t_sim_ms)) : null;
+        if (c1c5 !== null && c1c5 < 30000) {
+          state.c1ToC5LatencyMs.push(c1c5);
+          if (state.c1ToC5LatencyMs.length > 300) state.c1ToC5LatencyMs.shift();
         }
         broadcast("advisory", { vehicle: state.vehicles[payload.vehicle_id], metrics: getMetricsSnapshot() });
       } else if (topic === TOPIC_DLQ) {
@@ -315,12 +334,13 @@ async function startKafka() {
         state.receipts.unshift(entry);
         if (state.receipts.length > 25) state.receipts.pop();
         state.latestReceiptByVehicle[payload.vehicle_id] = entry;
+        // Strictly measure live click-to-ledger-receipt RTT (ignore old replayed startup records)
         const recordedCmdMs = Number(payload.e2e_cmd_ms);
         const liveCmdLat = payload.t_click_ms ? Math.max(1, nowMs - Number(payload.t_click_ms)) : null;
         const cmdLat =
           liveCmdLat !== null && liveCmdLat < 15000
             ? liveCmdLat
-            : Number.isFinite(recordedCmdMs) && recordedCmdMs > 0
+            : Number.isFinite(recordedCmdMs) && recordedCmdMs > 0 && recordedCmdMs < 15000
               ? recordedCmdMs
               : null;
         if (cmdLat !== null) {
@@ -338,6 +358,7 @@ server.listen(PORT, "0.0.0.0", () => {
 });
 
 startKafka().catch((err) => {
+  state.connected = false;
   console.error("[bridge] Kafka startup error:", err.message);
 });
 

@@ -1,5 +1,6 @@
-// Condense C2 (reachline-gate): Byte-strict multi-PGN SAE J1939 decoder, split future/past skew check,
-// clean DLQ vs SPN-quality semantics, retry-safe dedupe, and NH-75 corridor enrichment.
+// Condense C2 (reachline-gate): Byte-strict multi-PGN SAE J1939-71/73 decoder,
+// full 1-byte indicator classification (0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A),
+// 2-bit DM1 lamp & DTC corroboration, split future/past skew check, retry-safe dedupe, and corridor enrichment.
 
 export const EXPECTED_SCHEMA = "reachline.telemetry.v2";
 export const MAX_FUTURE_SKEW_MS = 5_000;     // Reject clock-future frames (>5s ahead)
@@ -8,21 +9,22 @@ export const DEDUPE_LIMIT = 5000;
 
 const HEX_BYTE_RE = /^[0-9A-Fa-f]{2}$/;
 
+// Scenario corridor bay metadata (bay availability is a configured scenario assumption)
 export const NH75_LANDMARKS = [
-  { id: "bay1", name: "Gundya Bay", corridor_km: 0.5, chainage_km: 244.9, elev_m: 513, open_label: "1/2 open" },
-  { id: "layby1", name: "Ghat Turnout", corridor_km: 2.05, chainage_km: 243.4, elev_m: 612, open_label: "1/1 open" },
-  { id: "bay2", name: "Sakleshpur Bay", corridor_km: 4.45, chainage_km: 241.0, elev_m: 744, open_label: "3/3 open" },
+  { id: "bay1", name: "Gundya Bay", corridor_km: 0.5, chainage_km: 244.9, elev_m: 513, open_label: "1/2 open (sim)" },
+  { id: "layby1", name: "Ghat Turnout", corridor_km: 2.05, chainage_km: 243.4, elev_m: 612, open_label: "1/1 open (sim)" },
+  { id: "bay2", name: "Sakleshpur Bay", corridor_km: 4.45, chainage_km: 241.0, elev_m: 744, open_label: "3/3 open (sim)" },
 ];
 
 export function createGateState() {
   return {
     seenEventIds: new Set(),
     seenOrder: [],
-    spnFaultCountsByVehicle: { "4109": 0, "4088": 20, "4012": 0 },
+    spnFaultCountsByVehicle: { "4109": 0, "4088": 0, "4012": 0 },
     duplicatesDropped: 0,
     totalProcessed: 0,
     totalRejectedDlq: 0,
-    totalSpnQuarantine: 20,
+    totalSpnQuarantine: 0,
   };
 }
 
@@ -30,7 +32,7 @@ export function isDuplicateEventId(state, eventId) {
   return state.seenEventIds.has(eventId);
 }
 
-// Commit to dedupe set ONLY AFTER Kafka outputs succeed (prevents losing a branch on transient retry!)
+// Commit to dedupe set ONLY AFTER Kafka outputs succeed (prevents losing a branch on transient retry)
 export function commitEventId(state, eventId) {
   if (state.seenEventIds.has(eventId)) return;
   state.seenEventIds.add(eventId);
@@ -45,15 +47,24 @@ function parseStrict8Bytes(bytesHex) {
   if (!Array.isArray(bytesHex) || bytesHex.length !== 8) return null;
   const nums = [];
   for (const h of bytesHex) {
-    const s = String(h);
-    if (!HEX_BYTE_RE.test(s)) return null;
-    nums.push(Number.parseInt(s, 16));
+    if (typeof h !== "string" || !HEX_BYTE_RE.test(h)) return null;
+    nums.push(Number.parseInt(h, 16));
   }
   return nums;
 }
 
-// Byte-strict SAE J1939-71/73 decoder:
-// Properly separates 0xFE (Parameter Error Indicator) from 0xFF (Not Available / SNA)!
+function classifyByteSignal(b) {
+  if (b === 0xfe) return "error_indicator";
+  if (b === 0xff) return "not_available";
+  if (b >= 0xfb && b <= 0xfd) return "reserved_indicator";
+  return "valid";
+}
+
+function isUint16Valid(raw) {
+  return raw <= 0xfaff; // 0xFB00..0xFDFF reserved/PSI, 0xFE00..0xFEFF error, 0xFF00..0xFFFF N/A
+}
+
+// Byte-strict SAE J1939-71/73 decoder (single-frame PGNs; separates 0xFB-0xFD, 0xFE, and 0xFF)
 export function decodeJ1939Frames(frames) {
   if (!frames || typeof frames !== "object") {
     return { ok: false, error: "missing_can_frames" };
@@ -72,39 +83,41 @@ export function decodeJ1939Frames(frames) {
     return { ok: false, error: "pgn_envelope_hex_invalid" };
   }
 
-  // ET1 (65262)
+  // ET1 (PGN 65262): B1=SPN 110 Coolant, B2=SPN 174 Fuel, B3-B4=SPN 175 Oil (0.03125 C/bit, -273), B7=SPN 52 Intercooler
   const [b1, b2, b3, b4, , , b7] = et1;
-  const spn110Quality = b1 === 0xfe ? "error_indicator" : b1 === 0xff ? "not_available" : "valid";
+  const spn110Quality = classifyByteSignal(b1);
   const spn110Masked = spn110Quality !== "valid";
   const coolantC = spn110Masked ? null : b1 - 40;
-  const naiveLegacyCoolantC = b1 - 40; // Shows why legacy decoders panic at 0xFE -> 214 C!
-  const fuelC = b2 >= 0xfe ? null : b2 - 40;
+  const naiveLegacyCoolantC = b1 - 40; // Shows naive raw-40 decode (0xFE -> 214 C)
+  const fuelC = classifyByteSignal(b2) === "valid" ? b2 - 40 : null;
   const oilRaw = b3 | (b4 << 8);
-  const oilC = oilRaw >= 0xfe00 ? null : Number((oilRaw * 0.03125 - 273).toFixed(1));
-  const intercoolerC = b7 >= 0xfe ? null : b7 - 40;
+  const oilC = isUint16Valid(oilRaw) ? Number((oilRaw * 0.03125 - 273).toFixed(1)) : null;
+  const intercoolerC = classifyByteSignal(b7) === "valid" ? b7 - 40 : null;
 
-  // EEC1 (61444)
-  const torquePct = eec1[2] >= 0xfe ? null : eec1[2] - 125;
+  // EEC1 (PGN 61444): B3=SPN 513 Actual Engine % Torque (+125), B4-B5=SPN 190 Engine Speed (0.125 rpm/bit LE)
+  const torquePct = classifyByteSignal(eec1[2]) === "valid" ? eec1[2] - 125 : null;
   const rpmRaw = eec1[3] | (eec1[4] << 8);
-  const rpm = rpmRaw >= 0xfe00 ? null : Math.round(rpmRaw * 0.125);
+  const rpm = isUint16Valid(rpmRaw) ? Math.round(rpmRaw * 0.125) : null;
 
-  // CCVS1 (65265)
+  // CCVS1 (PGN 65265): B2-B3=SPN 84 Wheel-Based Vehicle Speed (1/256 km/h/bit LE)
   const spdRaw = ccvs1[1] | (ccvs1[2] << 8);
-  const speedKmh = spdRaw >= 0xfe00 ? null : Number((spdRaw / 256).toFixed(1));
+  const speedKmh = isUint16Valid(spdRaw) ? Number((spdRaw / 256).toFixed(1)) : null;
 
-  // ETC2 (61445)
-  const gearNum = etc2[3] >= 0xfe ? null : etc2[3] - 125;
+  // ETC2 (PGN 61445): B4=SPN 523 Current Gear (+125, 0=Neutral -> 0x7D)
+  const gearNum = classifyByteSignal(etc2[3]) === "valid" ? etc2[3] - 125 : null;
   const gearLabel = gearNum === null ? "N/A" : gearNum === 0 ? "N" : `G${gearNum}`;
 
-  // FD1 (65213)
-  const fanPct = fd1[0] >= 0xfe ? null : Number((fd1[0] * 0.4).toFixed(1));
+  // FD1 (PGN 65213): B1=SPN 975 Estimated Percent Fan Speed (0.4 %/bit)
+  const fanPct = classifyByteSignal(fd1[0]) === "valid" ? Number((fd1[0] * 0.4).toFixed(1)) : null;
 
-  // AMB (65269)
+  // AMB (PGN 65269): B4-B5=SPN 171 Ambient Air Temperature (0.03125 C/bit, -273 LE)
   const ambRaw = amb[3] | (amb[4] << 8);
-  const ambientC = ambRaw >= 0xfe00 ? null : Number((ambRaw * 0.03125 - 273).toFixed(1));
+  const ambientC = isUint16Valid(ambRaw) ? Number((ambRaw * 0.03125 - 273).toFixed(1)) : null;
 
-  // DM1 (65226)
+  // DM1 (PGN 65226, single-frame active DTC, version 4 / CM=0): 2-bit lamp fields per J1939-73
   const dm1LampByte = dm1[0];
+  const amberLampState = (dm1LampByte >> 2) & 0x03; // 01b = Lamp ON
+  const redLampState = (dm1LampByte >> 4) & 0x03;   // 01b = Lamp ON
   const dm1Spn = dm1[2] | (dm1[3] << 8) | (((dm1[4] >> 5) & 0x07) << 16);
   const dm1Fmi = dm1[4] & 0x1f;
   const dm1Oc = dm1[5] & 0x7f;
@@ -133,8 +146,8 @@ export function decodeJ1939Frames(frames) {
           spn: dm1Spn,
           fmi: dm1Fmi,
           oc: dm1Oc,
-          amberLamp: Boolean(dm1LampByte & 0x04),
-          redLamp: Boolean(dm1LampByte & 0x10),
+          amberLamp: amberLampState === 0x01,
+          redLamp: redLampState === 0x01,
         }
       : { active: false, spn: 0, fmi: 0, oc: 0, amberLamp: false, redLamp: false },
     dm1ConfirmsSpn110Fault: dm1Active && dm1Spn === 110 && (dm1Fmi === 3 || dm1Fmi === 4),
@@ -190,7 +203,7 @@ export function evaluateRawMessage(rawString, kafkaMeta, state, nowMs = Date.now
     return out;
   }
 
-  // Dedupe check (committed ONLY after producer ack!)
+  // Dedupe check (committed ONLY after producer ack)
   if (isDuplicateEventId(state, record.event_id)) {
     state.duplicatesDropped += 1;
     out.droppedDuplicate = true;
@@ -239,7 +252,7 @@ export function evaluateRawMessage(rawString, kafkaMeta, state, nowMs = Date.now
     return out;
   }
 
-  // Strict multi-PGN J1939 decode (every physical telemetry signal comes strictly from these bytes!)
+  // Strict multi-PGN J1939 decode (every physical telemetry signal comes strictly from these bytes)
   const dec = decodeJ1939Frames(record.can_gateway.frames);
   if (!dec.ok) {
     state.totalRejectedDlq += 1;
@@ -281,17 +294,21 @@ export function evaluateRawMessage(rawString, kafkaMeta, state, nowMs = Date.now
     return out;
   }
 
-  // Inline SPN-level quality masking (distinguishes 0xFE error indicator from 0xFF unavailable)
-  if (dec.spn110Quality === "error_indicator") {
+  // Inline SPN-level quality masking (distinguishes 0xFE error indicator, 0xFB-0xFD reserved, and 0xFF unavailable)
+  if (dec.spn110Quality === "error_indicator" || dec.spn110Quality === "reserved_indicator") {
     state.totalSpnQuarantine += 1;
     state.spnFaultCountsByVehicle[vid] = (state.spnFaultCountsByVehicle[vid] || 0) + 1;
+    const dm1Text = dec.dm1ConfirmsSpn110Fault
+      ? `DM1 SPN 110 FMI ${dec.dm1.fmi} corroborated`
+      : "DM1 corroboration absent";
     out.dlq = {
       schema_version: "reachline.dlq.v2",
-      kind: "spn_quarantine", // Explicitly separated from rejected_frame DLQ errors!
+      kind: "spn_quarantine",
       synthetic: true,
       stage: "reachline-gate",
-      error_class: "spn_110_error_0xfe",
-      reason: `ET1 B1=0xFE (naive ${dec.naiveLegacyCoolantC} C) masked; DM1 SPN 110 FMI ${dec.dm1.fmi} confirmed; SPN 174/175 live`,
+      error_class: dec.spn110Quality === "error_indicator" ? "spn_110_error_0xfe" : "spn_110_reserved_indicator",
+      reason: `ET1 B1=0x${dec.b1Hex} (naive ${dec.naiveLegacyCoolantC} C) masked; ${dm1Text}; SPN 174/175 live`,
+      dm1_confirmed: dec.dm1ConfirmsSpn110Fault,
       event_id: record.event_id,
       trace_id: traceId,
       vehicle_id: vid,
@@ -331,7 +348,7 @@ export function evaluateRawMessage(rawString, kafkaMeta, state, nowMs = Date.now
     driver_phone: record.driver_phone,
     gps: {
       ...record.gps,
-      speed_kmh: dec.speedKmh, // Strictly decoded from CCVS1 SPN 84!
+      speed_kmh: dec.speedKmh, // Strictly decoded from CCVS1 SPN 84
     },
     enrichment: {
       corridor: "NH-75 Shiradi Ghat",
@@ -350,7 +367,7 @@ export function evaluateRawMessage(rawString, kafkaMeta, state, nowMs = Date.now
       pgn: 65262,
       pgn_label: "PGN 65262 (ET1)",
       bytes_hex: record.can_gateway.frames.et1_65262,
-      ref_torque_nm: record.can_gateway.ref_torque_nm || 1150,
+      ref_torque_nm: record.can_gateway.ref_torque_nm || 1100,
       gear_num: dec.gearNum,
       gear: dec.gearLabel,
       rpm: dec.rpm,

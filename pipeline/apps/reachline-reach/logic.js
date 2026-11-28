@@ -1,12 +1,29 @@
-// Condense C3 (reachline-reach): Anti-circularity online RLS thermal observer + true 3-policy ODE forward rollout
-// + event-time watermark reorder buffer + stale-safe SPN 110 SLA interlock + 3-truck legacy vs REACHLINE thesis!
+// Condense C3 (reachline-reach): Integral-form online RLS effective cooling observer + CAN-power GVW estimator,
+// authoritative 3-policy forward ODE with explicit branch eligibility & signed margin,
+// 61s event-time watermark reorder buffer, pure event-time 15s lock SLA, and strict out-of-order isolation.
 
 export const DERATE_LIMIT_C = 110.0;
+export const COOLDOWN_TARGET_C = 90.0;
 export const LOCK_SLA_SECONDS = 15;
 export const WINDOW_MS = 61_000;
 export const STATE_TTL_MS = 15 * 60 * 1000;
+const TURNOUT_KM = 2.05;
+const BAY2_KM = 4.45;
+const ACK_DELAY_SEC = 5;
 
-// Shared NH-75 corridor grade profile (independent of C1 plant hidden fan/mass!)
+const GEAR_RATIOS = { 0: 0, 1: 9.0, 2: 6.2, 3: 4.15, 4: 2.72, 5: 1.85 };
+const AXLE_RATIO = 4.30;
+const WHEEL_RADIUS_M = 0.51;
+const REF_TORQUE_NM = 1100;
+const GRAVITY = 9.81;
+const CRR = 0.0065;
+const AIR_RHO = 1.13;
+const CDA = 7.2;
+const ETA_DL = 0.90;
+const C_TH = 420.0;
+const K_REJ = 0.62;
+
+// Shared NH-75 corridor grade profile (map-matched SRTM/OSM chainage spline; zero shared hidden plant constants)
 const CORRIDOR_PROFILE = [
   { km: 0.50, gradePct: 0.0 },
   { km: 1.00, gradePct: 4.5 },
@@ -20,7 +37,7 @@ const CORRIDOR_PROFILE = [
 ];
 
 function gradeAtKm(km) {
-  const c = Math.max(0.5, Math.min(4.45, km));
+  const c = Math.max(0.5, Math.min(BAY2_KM, km));
   let i = 0;
   while (i < CORRIDOR_PROFILE.length - 2 && CORRIDOR_PROFILE[i + 1].km < c) i++;
   const a = CORRIDOR_PROFILE[i];
@@ -29,51 +46,99 @@ function gradeAtKm(km) {
   return a.gradePct + (b.gradePct - a.gradePct) * t;
 }
 
+function solvePolicyStep(km, tempC, targetSpeedKmh, gearNum, massEstKg, uaScaleEst, ambientC, isCoolingIdle = false) {
+  const gr = gradeAtKm(km);
+  const thermo = Math.max(0, Math.min(1, (tempC - 84.0) / 11.0));
+  const rawFanDemand = isCoolingIdle ? 88 : Math.min(96, 35 + thermo * 60);
+
+  let speedKmh = 0;
+  let rpm = 1150;
+  let pEng = 18.0;
+  let fanPct = 60.0;
+
+  if (isCoolingIdle || gearNum === 0 || targetSpeedKmh <= 0.1) {
+    speedKmh = 0;
+    rpm = 1150;
+    fanPct = Math.min(100, rawFanDemand * (rpm / 1650));
+    pEng = 18.0;
+  } else {
+    const ratio = GEAR_RATIOS[gearNum] || 4.15;
+    const theta = Math.atan(gr / 100);
+    let spd = targetSpeedKmh;
+    let estFan = 75;
+    for (let pass = 0; pass < 2; pass++) {
+      const pFan = 14.0 * Math.pow(estFan / 100, 3);
+      for (let it = 0; it < 5; it++) {
+        const v = spd / 3.6;
+        const fRes = massEstKg * GRAVITY * (Math.sin(theta) + CRR * Math.cos(theta)) + 0.5 * AIR_RHO * CDA * v * v;
+        const pReq = (fRes * v) / 1000 / ETA_DL + pFan;
+        const r = Math.max(850, Math.min(2200, (v * ratio * AXLE_RATIO * 60) / (2 * Math.PI * WHEEL_RADIUS_M)));
+        const omega = (r * 2 * Math.PI) / 60;
+        const tq = (pReq * 1000) / omega;
+        if (tq <= REF_TORQUE_NM * 0.995) {
+          rpm = r;
+          pEng = pReq;
+          break;
+        }
+        const maxPEng = (REF_TORQUE_NM * 0.99 * omega) / 1000;
+        const availWheel = Math.max(8, (maxPEng - pFan) * ETA_DL);
+        spd = Math.max(5.5, ((availWheel * 1000) / Math.max(1, fRes)) * 3.6);
+        rpm = r;
+        pEng = (REF_TORQUE_NM * omega) / 1000;
+      }
+      estFan = Math.min(100, rawFanDemand * (rpm / 1650));
+    }
+    speedKmh = spd;
+    fanPct = estFan;
+  }
+
+  const qIn = K_REJ * pEng;
+  const ua = uaScaleEst * (0.42 + 1.15 * (fanPct / 100) + 0.018 * speedKmh);
+  const qRad = ua * (0.25 + 0.75 * thermo) * Math.max(0, tempC - ambientC);
+  return {
+    nextTemp: Math.max(72, Math.min(118, tempC + (qIn - qRad) / C_TH)),
+    nextKm: km + (speedKmh / 3.6) / 1000,
+    speedKmh,
+    rpm,
+    fanPct,
+  };
+}
+
 export function createReachStore() {
   return {
     vehicles: new Map(),
   };
 }
 
-// True 1-second Euler forward ODE integrator using C3's ONLINE ESTIMATED cooling & mass (zero circularity!)
-export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, ambientC, massEstKg, uaScaleEst, observedFanPct = 46.6 }) {
-  const cTh = 420.0;
-  const g = 9.81;
-  const crr = 0.0065;
-  const etaDl = 0.90;
-  const kRej = 0.62;
-  const turnoutKm = 2.05;
-  const bay2Km = 4.45;
-  const remToBay2 = Math.max(0.2, bay2Km - startKm);
-  const remToTurnout = Math.max(0.0, turnoutKm - startKm);
-  const curFan = Math.max(25, Math.min(95, Number(observedFanPct) || 46.6));
-  // Gear 2 downshift raises RPM ~1.62x (1,095 -> 1,780 rpm) -> proportional fan surge; fast-idle at turnout uses ~65% fan
-  const gear2Fan = Math.min(95, curFan * 1.62);
-  const turnoutFan = Math.min(90, Math.max(60, curFan * 1.35));
+// Authoritative 1-second Euler forward ODE rollout with explicit outcome & branch eligibility
+export function forwardIntegratePolicies({
+  startKm,
+  startCoolantC,
+  speedKmh,
+  gearNum = 3,
+  ambientC = 31.5,
+  massEstKg = 39_000,
+  uaScaleEst = 0.85,
+  observedFanPct = 78,
+}) {
+  const curGear = gearNum >= 1 && gearNum <= 5 ? gearNum : 3;
+  const curSpeed = Math.max(8, Number(speedKmh) || 15.0);
+  const remToBay2 = Math.max(0.0, BAY2_KM - startKm);
+  const turnoutPassed = startKm >= TURNOUT_KM - 0.015;
+  const remToTurnout = turnoutPassed ? 0.0 : Math.max(0.0, TURNOUT_KM - startKm);
 
-  function simStep(km, tempC, spdKmh, fanPct) {
-    const gr = gradeAtKm(km);
-    const v = spdKmh / 3.6;
-    const fRes = v > 0.1 ? massEstKg * g * (Math.sin(Math.atan(gr / 100)) + crr) + 4.06 * v * v : 0;
-    const pEng = v > 0.1 ? ((fRes * v) / 1000) / etaDl + 14.0 * Math.pow(fanPct / 100, 3) : 18.0;
-    const qIn = kRej * pEng;
-    const thermo = Math.max(0, Math.min(1, (tempC - 84.0) / 11.0));
-    const ua = uaScaleEst * (0.42 + 1.15 * (fanPct / 100) + 0.018 * spdKmh);
-    const qRad = ua * (0.25 + 0.75 * thermo) * Math.max(0, tempC - ambientC);
-    return {
-      nextTemp: Math.max(75, Math.min(118, tempC + (qIn - qRad) / cTh)),
-      nextKm: km + v / 1000,
-    };
-  }
-
-  // Branch 1: Hold current G4 (18 km/h) until 110 C breach or Bay 2
+  // Branch 1: Hold current climbing gear/speed until 110 C breach or Sakleshpur Bay
   const currentPts = [{ km: 0.0, tempC: Number(startCoolantC.toFixed(1)) }];
-  let k1 = startKm, t1 = startCoolantC, breachKm = null, breachSec = null;
-  const spd1 = Math.max(10, speedKmh || 18);
-  for (let s = 1; s <= 900 && k1 < bay2Km; s++) {
-    const r = simStep(k1, t1, spd1, curFan);
+  let k1 = startKm;
+  let t1 = startCoolantC;
+  let breachKm = null;
+  let breachSec = null;
+  let holdPeak = startCoolantC;
+  for (let s = 1; s <= 1500 && k1 < BAY2_KM; s++) {
+    const r = solvePolicyStep(k1, t1, curSpeed, curGear, massEstKg, uaScaleEst, ambientC, false);
     k1 = r.nextKm;
     t1 = r.nextTemp;
+    holdPeak = Math.max(holdPeak, t1);
     const relKm = Number((k1 - startKm).toFixed(2));
     if (s % 25 === 0) currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
     if (breachKm === null && t1 >= DERATE_LIMIT_C) {
@@ -83,67 +148,156 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
       break;
     }
   }
+  const baselineOutcome =
+    breachKm !== null
+      ? "breaches_derate"
+      : k1 >= BAY2_KM
+        ? "reaches_bay_below_limit"
+        : "horizon_exhausted";
+
   if (breachKm === null) {
-    breachKm = Number(remToBay2.toFixed(2));
-    breachSec = Math.round((remToBay2 / spd1) * 3600);
-    currentPts.push({ km: breachKm, tempC: Number(t1.toFixed(1)) });
+    currentPts.push({ km: Number(Math.max(0, k1 - startKm).toFixed(2)), tempC: Number(t1.toFixed(1)) });
   }
 
-  // Branch 2: Option A (Pull off at Ghat Turnout + fast idle cool to 88 C + resume climb to Bay 2)
+  // Branch 2: Option A (Pull off at Ghat Turnout -> fast-idle cool to 90 C -> resume climb in Gear 2 to Sakleshpur Bay)
   const laybyApproach = [{ km: 0.0, tempC: Number(startCoolantC.toFixed(1)) }];
-  let k2 = startKm, t2 = startCoolantC, approachSec = 0, wholePeakA = startCoolantC;
-  while (k2 < turnoutKm && approachSec < 600) {
-    approachSec += 1;
-    const r = simStep(k2, t2, spd1, curFan);
-    k2 = r.nextKm;
-    t2 = r.nextTemp;
-    wholePeakA = Math.max(wholePeakA, t2);
-    if (approachSec % 30 === 0) laybyApproach.push({ km: Number((k2 - startKm).toFixed(2)), tempC: Number(t2.toFixed(1)) });
-  }
-  laybyApproach.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(t2.toFixed(1)) });
-
-  // Fast-idle cooldown at Ghat Turnout down to 88 C
+  const laybyPostCool = [];
+  let approachSec = 0;
   let coolSec = 0;
-  let tCool = t2;
-  while (tCool > 88.0 && coolSec < 1800) {
-    coolSec += 1;
-    const r = simStep(turnoutKm, tCool, 0, turnoutFan);
-    tCool = r.nextTemp;
-  }
+  let postSec = 0;
+  let wholePeakA = startCoolantC;
+  let arrivalTempA = startCoolantC;
+  let optAEligible = false;
+  let optAIneligibleReason = null;
 
-  // Post-cool climb from Ghat Turnout to Sakleshpur Bay
-  const laybyPostCool = [{ km: Number(remToTurnout.toFixed(2)), tempC: Number(tCool.toFixed(1)) }];
-  let k2b = turnoutKm, t2b = tCool, postSec = 0;
-  while (k2b < bay2Km && postSec < 1200) {
-    postSec += 1;
-    const r = simStep(k2b, t2b, 15, gear2Fan * 0.92);
-    k2b = r.nextKm;
-    t2b = r.nextTemp;
-    wholePeakA = Math.max(wholePeakA, t2b);
-    if (postSec % 90 === 0) laybyPostCool.push({ km: Number((k2b - startKm).toFixed(2)), tempC: Number(t2b.toFixed(1)) });
-  }
-  laybyPostCool.push({ km: Number(remToBay2.toFixed(2)), tempC: Number(t2b.toFixed(1)) });
-  const totalMinA = Math.max(1, Math.round((approachSec + coolSec + postSec) / 60));
+  if (turnoutPassed) {
+    optAEligible = false;
+    optAIneligibleReason = "Ghat Turnout (KM 243.4) already passed";
+  } else {
+    let k2 = startKm;
+    let t2 = startCoolantC;
+    while (k2 < TURNOUT_KM && approachSec < 900) {
+      approachSec += 1;
+      const r = solvePolicyStep(k2, t2, curSpeed, curGear, massEstKg, uaScaleEst, ambientC, false);
+      k2 = r.nextKm;
+      t2 = r.nextTemp;
+      wholePeakA = Math.max(wholePeakA, t2);
+      if (approachSec % 25 === 0) {
+        laybyApproach.push({ km: Number((k2 - startKm).toFixed(2)), tempC: Number(t2.toFixed(1)) });
+      }
+    }
+    laybyApproach.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(t2.toFixed(1)) });
 
-  // Branch 3: Option B (Shift to Gear 2 <= 12 km/h, high-RPM 1,780 rpm fan surge all the way to Sakleshpur Bay)
+    // Fast-idle cooldown at Ghat Turnout down to 90.0 C (matches C1 COOLDOWN_TARGET_C!)
+    let tCool = t2;
+    while (tCool > COOLDOWN_TARGET_C && coolSec < 1800) {
+      coolSec += 1;
+      const r = solvePolicyStep(TURNOUT_KM, tCool, 0, 0, massEstKg, uaScaleEst, ambientC, true);
+      tCool = r.nextTemp;
+    }
+
+    // Resume climb from Ghat Turnout to Sakleshpur Bay in Gear 2 @ 11.5 km/h
+    laybyPostCool.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(tCool.toFixed(1)) });
+    let k2b = TURNOUT_KM;
+    let t2b = tCool;
+    while (k2b < BAY2_KM && postSec < 1800) {
+      postSec += 1;
+      const r = solvePolicyStep(k2b, t2b, 11.5, 2, massEstKg, uaScaleEst, ambientC, false);
+      k2b = r.nextKm;
+      t2b = r.nextTemp;
+      wholePeakA = Math.max(wholePeakA, t2b);
+      if (postSec % 90 === 0) {
+        laybyPostCool.push({ km: Number((k2b - startKm).toFixed(2)), tempC: Number(t2b.toFixed(1)) });
+      }
+    }
+    laybyPostCool.push({ km: Number(remToBay2.toFixed(2)), tempC: Number(t2b.toFixed(1)) });
+    arrivalTempA = t2b;
+
+    const reachesBayA = k2b >= BAY2_KM - 0.01;
+    const reachesTurnoutBeforeAckPassed = approachSec > ACK_DELAY_SEC;
+    if (!reachesTurnoutBeforeAckPassed) {
+      optAEligible = false;
+      optAIneligibleReason = `Too close to turnout (${approachSec}s < ${ACK_DELAY_SEC}s cab ACK delay)`;
+    } else if (wholePeakA >= DERATE_LIMIT_C) {
+      optAEligible = false;
+      optAIneligibleReason = `Approach peaks at ${wholePeakA.toFixed(1)} C (>= 110 C derate limit)`;
+    } else if (!reachesBayA) {
+      optAEligible = false;
+      optAIneligibleReason = "Rollout did not reach Sakleshpur Bay within horizon";
+    } else {
+      optAEligible = true;
+    }
+  }
+  const totalMinA = turnoutPassed ? null : Math.max(1, Math.round((approachSec + coolSec + postSec) / 60));
+
+  // Branch 3: Option B (5s cab ACK in current gear, then shift to Gear 2 @ 11.0 km/h to Sakleshpur Bay)
   const gear3Pts = [{ km: 0.0, tempC: Number(startCoolantC.toFixed(1)) }];
-  let k3 = startKm, t3 = startCoolantC, sec3 = 0, wholePeakB = startCoolantC;
-  while (k3 < bay2Km && sec3 < 1500) {
+  let k3 = startKm;
+  let t3 = startCoolantC;
+  let sec3 = 0;
+  let wholePeakB = startCoolantC;
+  let gear2SampleRpm = 1526;
+  let gear2SampleFan = 87.9;
+  while (k3 < BAY2_KM && sec3 < 1800) {
     sec3 += 1;
-    const r = simStep(k3, t3, 12.0, gear2Fan);
+    const inAck = sec3 <= ACK_DELAY_SEC;
+    const r = solvePolicyStep(
+      k3,
+      t3,
+      inAck ? curSpeed : 11.0,
+      inAck ? curGear : 2,
+      massEstKg,
+      uaScaleEst,
+      ambientC,
+      false
+    );
+    if (sec3 === ACK_DELAY_SEC + 1) {
+      gear2SampleRpm = Math.round(r.rpm);
+      gear2SampleFan = Number(r.fanPct.toFixed(1));
+    }
     k3 = r.nextKm;
     t3 = r.nextTemp;
     wholePeakB = Math.max(wholePeakB, t3);
     if (sec3 % 90 === 0) gear3Pts.push({ km: Number((k3 - startKm).toFixed(2)), tempC: Number(t3.toFixed(1)) });
   }
-  gear3Pts.push({ km: Number(remToBay2.toFixed(2)), tempC: Number(t3.toFixed(1)) });
+  gear3Pts.push({ km: Number(Math.max(0, k3 - startKm).toFixed(2)), tempC: Number(t3.toFixed(1)) });
   const totalMinB = Math.max(1, Math.round(sec3 / 60));
+  const reachesBayB = k3 >= BAY2_KM - 0.01;
+  let optBEligible = true;
+  let optBIneligibleReason = null;
+  if (wholePeakB >= DERATE_LIMIT_C) {
+    optBEligible = false;
+    optBIneligibleReason = `Gear 2 climb peaks at ${wholePeakB.toFixed(1)} C (>= 110 C derate limit)`;
+  } else if (!reachesBayB) {
+    optBEligible = false;
+    optBIneligibleReason = "Gear 2 rollout did not reach Sakleshpur Bay within horizon";
+  }
+
+  const fanDeltaPct = observedFanPct > 0
+    ? Math.round(((gear2SampleFan - observedFanPct) / observedFanPct) * 100)
+    : 10;
+
+  // Signed turnout margin: positive = reaches turnout before derate; negative = derates before turnout!
+  const turnoutEtaSec = turnoutPassed ? null : approachSec;
+  const marginSec =
+    breachSec !== null && turnoutEtaSec !== null
+      ? breachSec - turnoutEtaSec
+      : null;
+
+  const recommendedOptionId = optAEligible ? "layby1" : optBEligible ? "gear3" : null;
 
   return {
-    breachKm: Number(breachKm.toFixed(2)),
+    baseline_outcome: baselineOutcome,
+    baseline_peak_c: Number(holdPeak.toFixed(1)),
+    breachKm: breachKm !== null ? Number(breachKm.toFixed(2)) : null,
     breachEtaSec: breachSec,
-    turnoutEtaSec: approachSec,
-    marginSec: Math.max(0, breachSec - approachSec),
+    turnoutPassed,
+    turnoutDistKm: Number(remToTurnout.toFixed(2)),
+    destDistKm: Number(remToBay2.toFixed(2)),
+    turnoutEtaSec,
+    cooldownSec: turnoutPassed ? null : coolSec,
+    marginSec,
+    recommended_option_id: recommendedOptionId,
     current18Kmh: currentPts,
     layby1Approach: laybyApproach,
     layby1PostCool: laybyPostCool,
@@ -152,23 +306,41 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
       {
         id: "layby1",
         title: "Pull off at Ghat Turnout",
+        eligible: optAEligible,
+        ineligible_reason: optAIneligibleReason,
         total_min: totalMinA,
+        cooldown_min: turnoutPassed ? null : Number((coolSec / 60).toFixed(1)),
         whole_maneuver_peak_c: Number(wholePeakA.toFixed(1)),
-        arrival_temp_c: Number(t2b.toFixed(1)),
-        summary: `Peak ${wholePeakA.toFixed(1)} C approach; ${Math.round(approachSec / 60)}m drive + ${Math.round(coolSec / 60)}m fast-idle cool + ${Math.round(postSec / 60)}m climb`,
+        arrival_temp_c: Number(arrivalTempA.toFixed(1)),
+        summary: optAEligible
+          ? `Approach ${Math.round(approachSec / 60)}m + fast-idle cool ${(coolSec / 60).toFixed(1)}m to 90 C + resume`
+          : optAIneligibleReason,
         cab_preview: "PULL OFF GHAT TURNOUT (KM 243.4) - FAST IDLE COOL TO <=90 C",
       },
       {
         id: "gear3",
-        title: "Hold Gear 2 @ 1,780 rpm (<=12 km/h)",
+        title: `Downshift Gear 2 (${gear2SampleRpm.toLocaleString("en-US")} rpm, <=11 km/h)`,
+        eligible: optBEligible,
+        ineligible_reason: optBIneligibleReason,
         total_min: totalMinB,
+        target_rpm: gear2SampleRpm,
+        target_speed_kmh: 11.0,
+        fan_speed_pct: gear2SampleFan,
+        fan_delta_pct: fanDeltaPct,
         whole_maneuver_peak_c: Number(wholePeakB.toFixed(1)),
         arrival_temp_c: Number(t3.toFixed(1)),
-        summary: `${Math.max(0, DERATE_LIMIT_C - wholePeakB).toFixed(1)} C margin below 110 C derate limit`,
-        cab_preview: "SHIFT GEAR 2 (1780 RPM, <=12 KM/H) TO SAKLESHPUR - MONITOR SPN 110",
+        summary: optBEligible
+          ? `SPN 975 fan ${gear2SampleFan}% (${fanDeltaPct >= 0 ? "+" : ""}${fanDeltaPct}%); ${Math.max(0, DERATE_LIMIT_C - wholePeakB).toFixed(1)} C margin below 110 C`
+          : optBIneligibleReason,
+        cab_preview: `SHIFT GEAR 2 (${gear2SampleRpm} RPM, <=11 KM/H) TO SAKLESHPUR - MONITOR SPN 110`,
       },
     ],
   };
+}
+
+function parseRunOrder(runId) {
+  const m = String(runId || "").match(/(\d{10,})/);
+  return m ? Number(m[1]) : 0;
 }
 
 export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now()) {
@@ -178,34 +350,64 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
 
   const vid = norm.vehicle_id;
   const evTime = Number(norm.event_time_ms);
+  const incomingRunOrder = parseRunOrder(norm.run_id);
   let vState = store.vehicles.get(vid);
 
-  if (!vState || vState.runId !== norm.run_id) {
+  // Never allow an older run_id (from replay/out-of-order) to overwrite a newer run!
+  if (vState && vState.runId !== norm.run_id) {
+    if (incomingRunOrder > 0 && vState.runOrder > 0 && incomingRunOrder < vState.runOrder) {
+      return {
+        advisory: null,
+        lateDlq: {
+          schema_version: "reachline.dlq.v2",
+          kind: "rejected_frame",
+          stage: "reachline-reach",
+          error_class: "stale_run_id",
+          reason: `Incoming run_id ${norm.run_id} older than active ${vState.runId}`,
+          event_id: norm.event_id,
+          trace_id: norm.trace_id,
+          vehicle_id: vid,
+          t_reach_ms: nowMs,
+        },
+      };
+    }
+    vState = null;
+  }
+
+  if (!vState) {
     vState = {
       runId: norm.run_id,
+      runOrder: incomingRunOrder,
       lastSeenWallMs: nowMs,
       maxEventTimeMs: evTime,
-      lastValidCoolantC: vid === "4088" ? 101.0 : (norm.j1939.coolant_c ?? 100.0),
-      lastValidCoolantMs: evTime,
-      maskedStreakSec: Number(norm.scenario_meta?.truck4088_fault_ticks || 0),
-      // Online RLS estimator state (starts from generic heavy tractor-trailer prior: 39t, uaScale 0.90 -> converges online!)
+      lastValidCoolantC: norm.j1939.spn110_masked ? null : norm.j1939.coolant_c,
+      lastValidCoolantMs: norm.j1939.spn110_masked ? null : evTime,
+      maskedSinceEventMs: norm.j1939.spn110_masked ? evTime : null,
+      maskedStreakSec: norm.j1939.spn110_masked ? 1 : 0,
+      // Online integral-form RLS effective cooling coefficient + CAN-power GVW estimator
       uaScaleEst: 0.90,
       rlsP: 0.25,
       massEstKg: 39_000,
+      massUpdateCount: 0,
       residualCount: 0,
       residualSqSum: 0,
       reorderedCount: 0,
       recoveredBurstCount: 0,
-      historyWindow: [], // Sorted strictly by event_time_ms!
+      historyWindow: [], // Strictly sorted by event_time_ms
+      rlsWindow: [],     // Energy-integral samples to defeat 1 C/bit SPN 110 quantization noise
       latestLivePos: norm.gps,
       latestLiveJ1939: norm.j1939,
+      latestLiveEnrichment: norm.enrichment,
+      latestLiveQuality: norm.signal_quality,
+      latestLiveMeta: norm.scenario_meta || {},
+      latestGateMetrics: norm.gate_metrics || {},
     };
     store.vehicles.set(vid, vState);
   }
 
   vState.lastSeenWallMs = nowMs;
 
-  // Reject late frames older than the 61-second event-time watermark!
+  // Reject late frames older than the 61-second event-time watermark
   const watermarkMs = vState.maxEventTimeMs - WINDOW_MS;
   if (evTime < watermarkMs) {
     return {
@@ -231,136 +433,194 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
     vState.maxEventTimeMs = evTime;
     vState.latestLivePos = norm.gps;
     vState.latestLiveJ1939 = norm.j1939;
+    vState.latestLiveEnrichment = norm.enrichment;
+    vState.latestLiveQuality = norm.signal_quality;
+    vState.latestLiveMeta = norm.scenario_meta || {};
+    vState.latestGateMetrics = norm.gate_metrics || {};
   }
   if (norm.replayed) {
     vState.recoveredBurstCount += 1;
   }
 
   // Insert into strictly event-time ordered 61s ring buffer
-  const sample = {
+  vState.historyWindow.push({
     t_ms: evTime,
     coolant_c: norm.j1939.coolant_c,
     oil_c: norm.j1939.oil_c,
     masked: norm.j1939.spn110_masked,
     replayed: Boolean(norm.replayed),
-  };
-  vState.historyWindow.push(sample);
+  });
   vState.historyWindow.sort((a, b) => a.t_ms - b.t_ms);
   const cutoff = vState.maxEventTimeMs - WINDOW_MS;
   while (vState.historyWindow.length > 0 && vState.historyWindow[0].t_ms < cutoff) {
     vState.historyWindow.shift();
   }
 
-  // CRITICAL FIX (Codex Sol audit): An older out-of-order valid frame backfills history ONLY;
-  // it NEVER clears a live SPN 110 fault lock or regresses live eligibility!
+  // Pure event-time lock tracking & online estimator updates ONLY on in-order live frames
   if (!isOutOfOrder) {
     if (norm.j1939.spn110_masked) {
-      const hintTicks = Number(norm.scenario_meta?.truck4088_fault_ticks || 0);
-      vState.maskedStreakSec = Math.max(vState.maskedStreakSec + 1, hintTicks);
-    } else {
-      // Online 1-parameter RLS update of effective UA cooling scale + torque-based mass estimate
-      const prev = vState.historyWindow.length >= 2 ? vState.historyWindow[vState.historyWindow.length - 2] : null;
-      if (prev && prev.coolant_c !== null && norm.j1939.coolant_c !== null && norm.gps.speed_kmh > 5) {
-        const dt = Math.max(1, (evTime - prev.t_ms) / 1000);
-        const obsDt = (norm.j1939.coolant_c - prev.coolant_c) / dt;
-        const rpm = norm.j1939.rpm || 1280;
-        const torqueNm = ((norm.j1939.torque_pct || 80) / 100) * (norm.j1939.ref_torque_nm || 1150);
-        const pEngKw = (torqueNm * rpm * 2 * Math.PI) / 60000;
-        const qInEst = 0.62 * pEngKw;
-        const thermo = Math.max(0, Math.min(1, (norm.j1939.coolant_c - 84.0) / 11.0));
-        const phi = (0.42 + 1.15 * ((norm.j1939.fan_pct || 50) / 100) + 0.018 * norm.gps.speed_kmh) * (0.25 + 0.75 * thermo) * Math.max(1, norm.j1939.coolant_c - (norm.j1939.ambient_c || 31));
-        const y = qInEst - 420.0 * obsDt; // Observed Q_rad = uaScale * phi
-        if (phi > 15 && Number.isFinite(y)) {
-          const predY = vState.uaScaleEst * phi;
-          const errKw = y - predY;
-          const K = (vState.rlsP * phi) / (150 + vState.rlsP * phi * phi);
-          vState.uaScaleEst = Math.max(0.55, Math.min(1.25, vState.uaScaleEst + K * errKw));
-          vState.rlsP = Math.max(0.01, (1 - K * phi) * vState.rlsP);
-          const tempErr = errKw / 420.0;
-          vState.residualCount += 1;
-          vState.residualSqSum += tempErr * tempErr;
-        }
-        // Online mass estimate from unsaturated torque (<98% ECU limit) so full-load torque clamp never underestimates GVW!
-        const tqPct = Number(norm.j1939.torque_pct || 0);
-        if (tqPct > 15 && tqPct < 98) {
-          const gr = Math.max(0.02, (norm.gps.grade_pct || 6.5) / 100);
-          const gRatio = norm.j1939.gear_num === 2 ? 6.20 : norm.j1939.gear_num === 3 ? 4.15 : 2.72;
-          const fWheel = (torqueNm * gRatio * 4.30 * 0.90) / 0.51;
-          const mInst = Math.max(28_000, Math.min(48_000, fWheel / (9.81 * (gr + 0.0065))));
-          vState.massEstKg = vState.massEstKg * 0.85 + mInst * 0.15;
-        }
+      if (vState.maskedSinceEventMs === null) {
+        vState.maskedSinceEventMs = evTime;
       }
-
+      vState.maskedStreakSec = Math.max(1, Math.round((evTime - vState.maskedSinceEventMs) / 1000) + 1);
+    } else {
+      vState.maskedSinceEventMs = null;
       vState.maskedStreakSec = 0;
       vState.lastValidCoolantC = norm.j1939.coolant_c;
       vState.lastValidCoolantMs = evTime;
+
+      const spd = Number(norm.gps.speed_kmh || 0);
+      if (norm.j1939.coolant_c !== null && spd > 4 && norm.j1939.rpm && norm.j1939.torque_pct !== null) {
+        const refTq = Number(norm.j1939.ref_torque_nm || REF_TORQUE_NM);
+        const tqPct = Number(norm.j1939.torque_pct);
+        const torqueNm = (tqPct / 100) * refTq;
+        const pEngKw = (torqueNm * norm.j1939.rpm * 2 * Math.PI) / 60000;
+        const qInEst = K_REJ * pEngKw;
+        const fanPct = Number(norm.j1939.fan_pct ?? 60);
+        const ambC = Number(norm.j1939.ambient_c ?? 31.5);
+        const thermo = Math.max(0, Math.min(1, (norm.j1939.coolant_c - 84.0) / 11.0));
+        const phi = (0.42 + 1.15 * (fanPct / 100) + 0.018 * spd) * (0.25 + 0.75 * thermo) * Math.max(1, norm.j1939.coolant_c - ambC);
+
+        vState.rlsWindow.push({ t_ms: evTime, coolant_c: norm.j1939.coolant_c, qIn: qInEst, phi });
+        while (vState.rlsWindow.length > 30) vState.rlsWindow.shift();
+
+        // Integral-form RLS across the sliding window (eliminates 1 C/bit J1939 quantization chatter!)
+        if (vState.rlsWindow.length >= 6) {
+          const first = vState.rlsWindow[0];
+          const last = vState.rlsWindow[vState.rlsWindow.length - 1];
+          const dtWin = Math.max(1, (last.t_ms - first.t_ms) / 1000);
+          let sumQIn = 0;
+          let sumPhi = 0;
+          for (let i = 1; i < vState.rlsWindow.length; i++) {
+            const dti = Math.max(0.5, (vState.rlsWindow[i].t_ms - vState.rlsWindow[i - 1].t_ms) / 1000);
+            sumQIn += vState.rlsWindow[i].qIn * dti;
+            sumPhi += vState.rlsWindow[i].phi * dti;
+          }
+          const avgQIn = sumQIn / dtWin;
+          const avgPhi = sumPhi / dtWin;
+          const avgDt = (last.coolant_c - first.coolant_c) / dtWin;
+          const y = avgQIn - C_TH * avgDt;
+          if (avgPhi > 15 && Number.isFinite(y)) {
+            const predY = vState.uaScaleEst * avgPhi;
+            const errKw = y - predY;
+            const K = (vState.rlsP * avgPhi) / (250 + vState.rlsP * avgPhi * avgPhi);
+            vState.uaScaleEst = Math.max(0.45, Math.min(1.25, vState.uaScaleEst + K * errKw));
+            vState.rlsP = Math.max(0.008, (1 - K * avgPhi) * vState.rlsP);
+            const residualC = (errKw * dtWin) / C_TH;
+            vState.residualCount += 1;
+            vState.residualSqSum += residualC * residualC;
+          }
+        }
+
+        // CAN-power GVW estimator (using delivered wheel power / v on >= 2% grade)
+        const gr = Number(norm.gps.grade_pct || 0);
+        if (gr >= 2.0 && tqPct >= 15 && tqPct <= 100) {
+          const pFan = 14.0 * Math.pow(fanPct / 100, 3);
+          const pWheelEst = Math.max(1, (pEngKw - pFan) * ETA_DL);
+          const vEst = spd / 3.6;
+          const fAero = 0.5 * AIR_RHO * CDA * vEst * vEst;
+          const fGravRoll = (pWheelEst * 1000) / Math.max(0.5, vEst) - fAero;
+          const th = Math.atan(gr / 100);
+          const mInst = Math.max(22_000, Math.min(52_000, fGravRoll / (GRAVITY * (Math.sin(th) + CRR * Math.cos(th)))));
+          vState.massEstKg = vState.massEstKg * 0.78 + mInst * 0.22;
+          vState.massUpdateCount += 1;
+        }
+      }
     }
   }
 
+  // Strictly use in-order latest live snapshot (never mix out-of-order incoming metadata with latest position!)
   const livePos = vState.latestLivePos;
   const liveJ1939 = vState.latestLiveJ1939;
-  const isParked = Number(livePos.speed_kmh) === 0 && liveJ1939.gear_num === 0 && norm.enrichment.in_bay_geofence;
-  const advisoryLocked = liveJ1939.spn110_masked && vState.maskedStreakSec >= LOCK_SLA_SECONDS;
-  const maneuverPhase = norm.scenario_meta?.maneuver_phase || "climbing_g4";
+  const liveEnrich = vState.latestLiveEnrichment;
+  const liveQuality = vState.latestLiveQuality;
+  const liveMeta = vState.latestLiveMeta;
+  const liveGateMetrics = vState.latestGateMetrics;
 
-  // Legacy >= 104 C threshold comparison (proves 3 red alarms on legacy vs 3 distinct REACHLINE decisions!)
-  const naiveCoolantC = norm.signal_quality?.naive_legacy_coolant_c ?? (liveJ1939.coolant_c ?? 0);
+  const isParked = Number(livePos.speed_kmh) === 0 && liveJ1939.gear_num === 0 && Boolean(liveEnrich?.in_bay_geofence);
+  const advisoryLocked = Boolean(liveJ1939.spn110_masked && vState.maskedStreakSec >= LOCK_SLA_SECONDS);
+  const maneuverPhase = liveMeta.maneuver_phase || "climbing_g3";
+
+  const naiveCoolantC = liveQuality?.naive_legacy_coolant_c ?? (liveJ1939.coolant_c ?? 0);
   const legacyAlarmTripped = naiveCoolantC >= 104;
 
   let statusKind = "bay";
-  let headline = "Parked soak suppressed (Gundya Bay)";
+  let headline = "Stationary in Neutral (Gundya Bay)";
   let forecast = null;
 
   if (advisoryLocked) {
     statusKind = "locked";
     headline = "Advisory locked - SPN 110 masked";
+  } else if (liveJ1939.spn110_masked) {
+    statusKind = "locked";
+    headline = `SPN 110 invalid (${vState.maskedStreakSec}s/${LOCK_SLA_SECONDS}s SLA) - inhibited`;
   } else if (isParked && vid === "4012") {
     statusKind = "bay";
-    headline = "Parked hot-soak suppressed (105 C, Neutral)";
+    headline = `Hot-soak suppressed (${Math.round(liveJ1939.coolant_c ?? 105)} C, Neutral)`;
   } else if (maneuverPhase === "cooling_at_turnout") {
     statusKind = "bay";
     headline = `Cooling at Ghat Turnout (${Number(liveJ1939.coolant_c).toFixed(1)} C)`;
-  } else if (maneuverPhase === "climbing_gear3" || maneuverPhase === "resumed_climb") {
+  } else if (maneuverPhase === "climbing_gear2" || maneuverPhase === "resumed_climb" || maneuverPhase === "approaching_turnout" || maneuverPhase === "driver_ack_pending") {
     statusKind = "bay";
-    headline = `Advisory active (${maneuverPhase === "climbing_gear3" ? "Gear 2 @ 1,780 rpm" : "Resumed climb"})`;
+    headline =
+      maneuverPhase === "climbing_gear2"
+        ? "Advisory active (Gear 2 <=11 km/h)"
+        : maneuverPhase === "approaching_turnout"
+          ? "Advisory active (Approaching Turnout)"
+          : maneuverPhase === "driver_ack_pending"
+            ? "Advisory sent (Sim cab ACK pending)"
+            : "Resumed climb to Sakleshpur Bay";
     forecast = forwardIntegratePolicies({
       startKm: livePos.corridor_km,
-      startCoolantC: liveJ1939.coolant_c ?? vState.lastValidCoolantC,
+      startCoolantC: liveJ1939.coolant_c ?? vState.lastValidCoolantC ?? 100,
       speedKmh: livePos.speed_kmh,
+      gearNum: liveJ1939.gear_num ?? 3,
       ambientC: liveJ1939.ambient_c ?? 31.5,
       massEstKg: vState.massEstKg,
       uaScaleEst: vState.uaScaleEst,
-      observedFanPct: liveJ1939.fan_pct,
+      observedFanPct: liveJ1939.fan_pct ?? 78,
     });
   } else if ((liveJ1939.coolant_c ?? 0) >= 101 && Number(livePos.grade_pct) >= 4) {
-    statusKind = "critical";
-    headline = "Pull off at Ghat Turnout";
     forecast = forwardIntegratePolicies({
       startKm: livePos.corridor_km,
       startCoolantC: liveJ1939.coolant_c,
       speedKmh: livePos.speed_kmh,
+      gearNum: liveJ1939.gear_num ?? 3,
       ambientC: liveJ1939.ambient_c ?? 31.5,
       massEstKg: vState.massEstKg,
       uaScaleEst: vState.uaScaleEst,
-      observedFanPct: liveJ1939.fan_pct,
+      observedFanPct: liveJ1939.fan_pct ?? 78,
     });
+    if (forecast.baseline_outcome === "reaches_bay_below_limit") {
+      statusKind = "bay";
+      headline = "Reaches Sakleshpur below 110 C limit";
+    } else if (forecast.recommended_option_id === "layby1") {
+      statusKind = "critical";
+      headline = "Pull off at Ghat Turnout";
+    } else if (forecast.recommended_option_id === "gear3") {
+      statusKind = "critical";
+      headline = "Downshift Gear 2 to Sakleshpur";
+    } else {
+      statusKind = "critical";
+      headline = "No safe reach option - withhold dispatch";
+    }
   } else {
     statusKind = "bay";
     headline = "Climbing nominal";
   }
 
-  const rmseC = vState.residualCount > 0 ? Number(Math.sqrt(vState.residualSqSum / vState.residualCount).toFixed(2)) : 0.9;
+  const residualC = vState.residualCount > 0 ? Number(Math.sqrt(vState.residualSqSum / vState.residualCount).toFixed(2)) : null;
 
   return {
     lateDlq: null,
     advisory: {
       schema_version: "reachline.advisory.v2",
       synthetic: true,
-      run_id: norm.run_id,
+      run_id: vState.runId,
       event_id: norm.event_id,
       trace_id: norm.trace_id,
       seq: norm.seq,
-      event_time_ms: evTime,
+      event_time_ms: vState.maxEventTimeMs,
       t_sim_ms: norm.t_sim_ms,
       t_click_ms: norm.t_click_ms || null,
       t_gate_ms: norm.t_gate_ms,
@@ -379,12 +639,15 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       driver_name: norm.driver_name,
       driver_phone: norm.driver_phone,
       corridor_km: livePos.corridor_km,
-      chainage_label: norm.enrichment.chainage_label,
+      chainage_label: liveEnrich?.chainage_label || `KM ${(245.4 - livePos.corridor_km).toFixed(1)}`,
       lateral_offset_m: livePos.lateral_offset_m || 0,
       speed_kmh: livePos.speed_kmh,
       gear_label: `${liveJ1939.gear} (${Number(liveJ1939.rpm || 0).toLocaleString("en-US")} rpm)`,
       grade_label: `+${Number(livePos.grade_pct).toFixed(1)}%`,
-      coolant_c: liveJ1939.spn110_masked ? Number(vState.lastValidCoolantC.toFixed(1)) : Number((liveJ1939.coolant_c ?? 0).toFixed(1)),
+      coolant_c: liveJ1939.spn110_masked
+        ? (vState.lastValidCoolantC !== null ? Number(vState.lastValidCoolantC.toFixed(1)) : null)
+        : Number((liveJ1939.coolant_c ?? 0).toFixed(1)),
+      last_valid_coolant_ms: vState.lastValidCoolantMs,
       oil_c: liveJ1939.oil_c,
       fuel_c: liveJ1939.fuel_c,
       fan_pct: liveJ1939.fan_pct,
@@ -401,20 +664,26 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       observer_state: {
         ua_scale_est: Number(vState.uaScaleEst.toFixed(3)),
         mass_est_t: Number((vState.massEstKg / 1000).toFixed(1)),
-        uncertainty_c: Number(Math.max(0.3, Math.min(2.2, 1.4 / Math.sqrt(1 + vState.residualCount * 0.25))).toFixed(2)),
-        rmse_c: rmseC,
+        mass_is_prior: vState.massUpdateCount < 5,
+        residual_c: residualC,
+        rmse_c: residualC ?? 0,
         reordered_frames: vState.reorderedCount,
         recovered_burst_frames: vState.recoveredBurstCount,
       },
       maneuver_phase: maneuverPhase,
-      approved_work_order_id: norm.scenario_meta?.approved_work_order_id || null,
-      lock_reason: advisoryLocked ? `SPN 110 = 0xFE masked for ${vState.maskedStreakSec}s (>= ${LOCK_SLA_SECONDS}s SLA)` : null,
+      approved_work_order_id: liveMeta.approved_work_order_id || null,
+      approved_option: liveMeta.approved_option || null,
+      lock_reason: advisoryLocked
+        ? `SPN 110 = 0xFE masked for ${vState.maskedStreakSec}s (>= ${LOCK_SLA_SECONDS}s SLA)`
+        : liveJ1939.spn110_masked
+          ? `SPN 110 invalid (${vState.maskedStreakSec}s); dispatch inhibited fail-closed`
+          : null,
       headline,
       forecast,
       history_samples: vState.historyWindow.slice(-61),
       j1939: liveJ1939,
-      signal_quality: norm.signal_quality,
-      gate_metrics: norm.gate_metrics,
+      signal_quality: liveQuality,
+      gate_metrics: liveGateMetrics,
     },
   };
 }

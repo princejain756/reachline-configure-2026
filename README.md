@@ -2,83 +2,121 @@
 
 Real-time thermal reach triage for heavy commercial vehicles climbing NH-75 Shiradi Ghat (Western Ghats, Karnataka, India), built for Configure 2026 (Zeliot Condense x Bosch Mobility Platforms & Solutions) by Team Adelev8 Labs (`CFG-44CH`).
 
-- Live console: https://reachline.prince.sh
-- Live Condense Core edge API: https://app.condense.io/bd0c7171-c7de-48e0-a74e-29b315479fc6/api/health
-- Workspace: `Adelev8 Labs` (`centralindia`, Release v3.0.0)
+- Live 3D console: https://reachline.prince.sh
+- Live Condense Core edge health: https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health
+- Jury verification & Condense access guide: [docs/JURY_ACCESS.md](docs/JURY_ACCESS.md)
+- Condense workspace: `Adelev8 Labs` (`centralindia`, Release v3.0.0, `5/10` connectors, `6/10` Kafka topics, `0/5` leftover drafts)
+- License: [MIT](LICENSE) for application code; OpenStreetMap road geometry under ODbL
 
-## What breaks on mountain climbs today
+## Why static coolant alarms fail on ghat climbs
 
-Legacy fleet telematics systems fire the same red alarm whenever coolant crosses `104 °C`. On Shiradi Ghat (grades up to `+7.8%`, `542 m` to `740 m` elevation), that rule produces three opposite errors at the same time:
+Legacy fleet telematics fire the exact same red alarm whenever coolant crosses `104 °C`. On steep Western Ghats climbs like NH-75 Shiradi Ghat (grades up to `+7.8%`, elevation rising from `542 m` to `740 m`), that rule gets three simultaneous trucks wrong in three opposite ways:
 
-1. **KA-19-AC-4109 (Climbing at 18 km/h, +7.8% grade, degraded viscous fan clutch)**: Coolant is rising toward the `110 °C` ECU derate wall. Dispatch needs to know whether the truck can physically reach Ghat Turnout (`KM 243.4`) before derate, or whether the driver should downshift two ratios to Gear 2 (`1,780 rpm`, `<= 12 km/h`) for a `+39%` fan airflow surge.
-2. **KA-19-AC-4088 (Climbing with SPN 110 = `0xFE` error indicator)**: Naive `raw - 40` decoding turns `0xFE` into `214 °C`, triggering a false emergency pull-over on a narrow ghat hairpin. Dropping the entire PGN throws away healthy Fuel (`SPN 174`) and Engine Oil (`SPN 175`) sensors. REACHLINE masks only `SPN 110`, cross-checks `DM1 SPN 110 FMI 3`, keeps `SPN 175` oil live, and locks automated advisories fail-closed after `15 s` of invalid coolant.
-3. **KA-19-AC-4012 (Parked in Neutral at Gundya Bay, 104 to 105 °C hot-soak)**: A freshly parked diesel truck experiences heat soak above `104 °C` with zero climb load. REACHLINE suppresses climb advisories (`0` work orders minted).
+1. **KA-19-AC-4109 (Climbing at 15 km/h in Gear 3, +7.8% grade, degraded radiator `0.68` hidden health)**: Coolant is climbing toward the `110 °C` ECU derate threshold. Dispatch needs to know whether the truck can physically reach Ghat Turnout (`KM 243.4`) before derate, or whether downshifting to Gear 2 (`1,525 rpm`, `<= 11 km/h`) keeps the full climb to Sakleshpur Bay (`KM 241.0`) below `110 °C`.
+2. **KA-19-AC-4088 (Climbing with SAE J1939 SPN 110 = `0xFE` error indicator)**: Naive `raw - 40` decoding reports `0xFE` as `214 °C`, causing a false emergency pull-over on a narrow mountain hairpin. Dropping the entire `PGN 65262 (ET1)` frame throws away healthy Fuel (`SPN 174`) and Engine Oil (`SPN 175`) temperatures. REACHLINE masks only `SPN 110`, cross-checks `DM1 SPN 110 FMI 3` using strict 2-bit lamp fields, keeps live oil streaming, and locks climb advisories fail-closed after `15 s` of event-time invalid coolant.
+3. **KA-19-AC-4012 (Parked in Neutral at Gundya Bay, 104 to 105 °C hot-soak)**: A freshly parked diesel truck sits above `104 °C` with zero climb load (`0 km/h`, `680 rpm`). REACHLINE suppresses climb advisories (`0` work orders created).
 
-## Architecture (100% Backend on Zeliot Condense Core)
+## System architecture (100% backend on Zeliot Condense Core)
 
-All five streaming microservices run natively as Dockerized custom connectors inside Zeliot Condense Core (`Adelev8 Labs`, `5/5 Running`, `0` drafts left idle), exchanging JSON events over 6 prefixed Kafka topics (`3` partitions, `RF = 2`, `SASL_PLAINTEXT` + `SCRAM-SHA-512`).
+![REACHLINE System Architecture](docs/architecture.png)
 
-| Connector | Role | Source Path | What it does |
-| :--- | :--- | :--- | :--- |
-| `C1: reachline-sim` | Input | `pipeline/apps/reachline-sim` | 1 Hz moving ODE plant on real OSM/SRTM NH-75 elevation knots (`nh75_shiradi_real.json`), 7-PGN SAE J1939-71/73 encoder (`ET1`, `EEC1`, `CCVS1`, `ETC2`, `FD1`, `AMB`, `DM1`), cellular blackout burst generator, and closed-loop consumer of `dispatch_ledger_v1`. |
-| `C2: reachline-gate` | Transform | `pipeline/apps/reachline-gate` | Byte-strict `/^[0-9A-Fa-f]{2}$/` J1939 decoder, separates `0xFE` (error indicator) from `0xFF` (not available), cross-checks `DM1`, deduplicates after Kafka ack, routes malformed frames to `dlq_v1` while forwarding live `SPN 174`/`175` on `norm_telemetry_v1`. |
-| `C3: reachline-reach` | Transform | `pipeline/apps/reachline-reach` | Online 1-parameter RLS cooling observer (`uaScaleEst`) + unsaturated-torque GVW estimator (no shared hidden plant constants), 61-second event-time watermark reorder buffer, stale-safe lock guard, boot-time 90s Kafka timestamp seek, and 3-policy forward ODE rollout. |
-| `C4: reachline-ledger` | Output | `pipeline/apps/reachline-ledger` | Fail-closed idempotent dispatch ledger. Rejects cold start, parked hot-soak (`4012`), stale advisories (`> 12 s`), and locked vehicles (`4088`). Replays `dispatch_ledger_v1` from offset `0` on startup so pod restarts produce `0` duplicate work orders. |
-| `C5: reachline-edge-api` | Output (`Expose HTTPs Server`) | `bridge/` | Read-only HTTP/2 SSE stream (`/api/stream`), snapshot endpoint (`/api/state`), health endpoint (`/api/health`), and rate-limited whitelisted command proxy (`/api/command`) exposed directly via Condense Core HTTPS ingress (`portNumber=8080`). |
+Every streaming service runs natively as a custom Dockerized connector inside Zeliot Condense Core (`Adelev8 Labs`, `centralindia`), with active native Condense status alerts configured across all 5 connectors (`C1` through `C5`) and zero external backend servers.
 
-### Kafka Topics (6 of 10 limit)
+![Zeliot Condense Core Live Pipeline Canvas](docs/condense_pipeline.png)
 
-- `adelev8-labs_raw_telemetry_v1` (`3` partitions: `4109 -> P0`, `4088 -> P1`, `4012 -> P2`)
-- `adelev8-labs_norm_telemetry_v1` (`3` partitions)
-- `adelev8-labs_dlq_v1` (`3` partitions, carries both `rejected_frame` and `spn_quarantine` audit events)
-- `adelev8-labs_reach_advisories_v1` (`3` partitions)
-- `adelev8-labs_dispatch_commands_v1` (`3` partitions)
-- `adelev8-labs_dispatch_ledger_v1` (`3` partitions, replayed from offset `0` by `C4` on restart)
+| Connector | Version | Role | Source Path | Responsibility |
+| :-- | :-- | :-- | :-- | :-- |
+| `C1: reachline-sim 2.0` | `2.0.0` | Input | `pipeline/apps/reachline-sim` | 1 Hz moving NH-75 elevation ODE plant (`nh75_shiradi_real.json`), 7-PGN SAE J1939-71/73 encoder (`ET1`, `EEC1`, `CCVS1`, `ETC2`, `FD1`, `AMB`, `DM1`), cellular blackout burst & poison-hex fault triggers, and closed-loop consumer of `dispatch_ledger_v1`. |
+| `C2: reachline-gate 2.0` | `2.0.0` | Transform | `pipeline/apps/reachline-gate` | Strict hex guard (`/^[0-9A-Fa-f]{2}$/`), full 1-byte J1939 indicator classification (`0x00..0xFA` valid, `0xFB..0xFD` reserved, `0xFE` error, `0xFF` N/A), 2-bit DM1 lamp parsing, SPN-level masking to `dlq_v1`, and write-after-ack deduplication. |
+| `C3: reachline-reach 2.0` | `2.0.0` | Transform | `pipeline/apps/reachline-reach` | Integral-form sliding-window RLS cooling observer + CAN-power GVW estimator (zero shared hidden plant parameters), 61-second event-time watermark reorder buffer, pure event-time `15 s` lock SLA, one-shot startup 90s Kafka timestamp seek, and authoritative 3-branch forward ODE rollout. |
+| `C4: reachline-ledger 2.0` | `2.0.0` | Output | `pipeline/apps/reachline-ledger` | Fail-closed dispatch ledger. Checks both `event_time_ms` and `t_reach_ms` freshness (`<= 12 s`), `run_id` binding, per-option `eligible === true`, parked suppression, and sensor lock. Commits idempotency keys only after `acks=-1` Kafka ack and replays `dispatch_ledger_v1` from offset `0` to high-water marks on startup. |
+| `C5: reachline-edge 2.1` | `2.1.0` | Output (`Expose HTTPs Server`) | `bridge/` | Unbuffered HTTP/2 SSE (`/api/stream`), snapshot (`/api/state`), health & separated latency telemetry (`/api/health`), and rate-limited whitelisted command proxy (`/api/command`) exposed natively via Condense Core HTTPS ingress (`portNumber=8080`). |
 
-## Observed Live Performance on Condense Core
+### Kafka topics (`6` of `10` limit, `3` partitions, `RF = 2`, `SCRAM-SHA-512`)
 
-Measured after 16+ hours of continuous execution on Condense Core (`235,996` messages consumed by `C5`, zero restarts):
+- `adelev8-labs_raw_telemetry_v1` (raw 7-PGN J1939 + GPS envelopes from `C1`)
+- `adelev8-labs_norm_telemetry_v1` (validated SPNs and signal quality flags from `C2`)
+- `adelev8-labs_dlq_v1` (both `rejected_frame` malformed hex and `spn_quarantine` `0xFE` audit records)
+- `adelev8-labs_reach_advisories_v1` (online observer state, 3-branch forecast eligibility, and `61 s` history samples from `C3`)
+- `adelev8-labs_dispatch_commands_v1` (human-approved cab advisories and sandbox controls from `C5`)
+- `adelev8-labs_dispatch_ledger_v1` (authoritative work-order receipts from `C4`, consumed by both `C1` and `C5`, and replayed from offset `0` by `C4` on pod restart)
 
-- End-to-end streaming latency (`C1 -> C2 -> C3 -> C5`): `p50 = 10 ms`, `p95 = 17 ms` (`n = 300` rolling window)
-- Online RLS thermal observer convergence on `4109`: `uaScaleEst = 0.728` (true hidden plant `0.74`), `RMSE = 0.21 °C`
-- Fail-closed and idempotent ledger verification:
-  - `4088` command -> `rejected_locked` (`null` work order)
-  - `4012` command -> `rejected_suppressed` (`null` work order)
-  - `4109` command -> `dispatched` (`WO-RL-4109-0001`), duplicate retry with same `idempotency_key` -> `deduplicated` in `54 ms` (`0` duplicate work orders), followed by `C1` transitioning `4109` live into `approaching_turnout` and `cooling_at_turnout`.
+## Verified live performance & physics accuracy
 
-## Running Locally & Reproducing Without Broker Credentials
+### Live Condense Core telemetry
 
-Run the pipeline unit test suite (covers byte-strict J1939 decoding, `0xFE` vs `0xFF`, fail-closed ledger rejection, pod-restart offset-0 replay, moving ODE closed-loop cooling, and out-of-order lock safety):
+Measured live on Condense Core (`https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health`, rolling `n = 300` sample window):
+
+- Streaming pipeline latency (`C1 -> C3`): `p50 = 11 ms`, `p95 = 21 ms`
+- End-to-end edge latency (`C1 -> C5` HTTPS ingress): `p50 = 14 ms`, `p95 = 24 ms`
+- Closed-loop dispatch ledger latency (`C5 -> C4 -> dispatch_ledger_v1`): `p50 = 6 ms`, `last = 5 ms`
+- Fail-closed command verification on `adelev8-labs_dispatch_ledger_v1` (`Partition 1`):
+  - `Offset 10`: `4088` (`SPN 110 = 0xFE` masked) -> `rejected_locked` (`3 ms`, `work_order_id: null`)
+  - `Offset 11`: `4012` (stationary in Neutral) -> `rejected_suppressed` (`3 ms`, `work_order_id: null`)
+  - `Offset 12`: `4109` (`idempotency_key: proof_restart_4109_1795906622680`) -> `dispatched` (`WO-RL-4109-0001`, `4 ms`), shifting `4109` live into Gear 2 (`1,525 rpm`, `11 km/h`) and cooling from `105 °C` down to `100 °C`
+  - `Offset 13`: duplicate retry with same key -> `deduplicated` (`WO-RL-4109-0001`, `3 ms`)
+- Malformed hex quarantine verification on `adelev8-labs_dlq_v1`: bad-hex poison frame (`"6G"`) routed to `Partition 1, Offset 100139` (`error_class: pgn_65262_hex_invalid`).
+
+### Live Kubernetes pod-restart zero-duplicate proof (`C4: reachline-ledger 2.0`)
+
+To verify durable idempotency across a real container crash/rollout on Condense Core:
+
+1. Original pod `reachline-ledger-mam6i4-67b857968c-nj5nr` committed `WO-RL-4109-0001` (`idempotency_key: proof_restart_4109_1795906622680`) at `adelev8-labs_dispatch_ledger_v1`, `Partition 1, Offset 12`.
+2. Triggered a live Kubernetes RollingUpdate on `C4` via Condense Core (`Edit -> CPU Request 50m -> 60m -> Save`).
+3. New pod `reachline-ledger-mam6i4-668dcd84cd-zcb5d` booted, replayed `dispatch_ledger_v1` from offset `0` through partition high-water marks before opening live command consumption.
+4. Re-sent the exact same `idempotency_key` (`proof_restart_4109_1795906622680`) against the new pod: `Partition 1, Offset 14` returned `status: "deduplicated"`, `work_order_id: "WO-RL-4109-0001"`, `e2e_cmd_ms: 5 ms`, `total_dispatched: 1`, `total_deduplicated: 1` (`0` duplicate work orders minted).
+
+### 9-case physics observer validation matrix (`t = 30 s`, quantized `1 °C/bit` CAN only)
+
+`C3: reachline-reach` never reads `trueMassKg` or `radiatorHealth` from `C1`. It estimates both strictly from 1 Hz quantized SAE J1939 bytes (`EEC1`, `CCVS1`, `ET1`, `FD1`, `AMB`). Across all 9 hidden `(GVW x Radiator Health)` scenarios:
+
+| True GVW (`t`) | True Rad Health | Est. GVW (`t`) | Est. Eff. UA | Opt A Pred / True (`°C`) | Opt B Pred / True (`°C`) |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| `32.0` | `0.60` | `32.0` | `0.555` | `108.5 / 107.0` | `105.2 / 104.8` |
+| `32.0` | `0.68` | `32.0` | `0.688` | `104.0 / 104.3` | `104.0 / 104.1` |
+| `32.0` | `0.95` | `32.0` | `0.967` | `102.0 / 101.9` | `102.0 / 101.9` |
+| `39.2` | `0.60` | `39.1` | `0.567` | `113.0 / 110.3` | `108.1 / 106.6` |
+| `39.2` | `0.68` | `39.1` | `0.691` | `108.6 / 109.2` | `105.2 / 105.5` |
+| `39.2` | `0.95` | `39.1` | `0.973` | `103.0 / 103.1` | `103.0 / 103.1` |
+| `45.0` | `0.60` | `45.0` | `0.554` | `110.6 / 109.4` | `113.8 / 110.0` |
+| `45.0` | `0.68` | `45.0` | `0.733` | `104.0 / 106.1` | `104.0 / 105.6` |
+| `45.0` | `0.95` | `45.0` | `0.950` | `103.0 / 102.8` | `103.0 / 102.8` |
+
+- GVW estimation max error across all 9 cases: `<= 0.1 t`
+- Effective UA monotonicity: strictly monotonic across all three radiator-health levels at every mass
+- Whole-maneuver peak temperature MAE: **Option A `0.96 °C`**, **Option B `0.89 °C`**
+
+## Reproducing locally without credentials
+
+Run the automated unit & closed-loop test suite (independent golden SAE J1939 byte vectors, `0xFB..0xFD` reserved / `0xFE` error / `0xFF` N/A handling, 2-bit DM1 lamps, passed-turnout & infeasible-branch ledger rejection, event-time stale replay blocking, write-after-ack safety, pure event-time `15 s` lock SLA, and closed-loop Gear 2 cooling):
 
 ```bash
 npm test
 ```
 
-Run the frontend locally in offline replay mode (no Kafka credentials required; uses bundled preview fixtures and includes a 60-line live Condense capture sample in `pipeline/fixtures/live_capture_sample.ndjson`):
+Run the frontend locally in offline Recorded Condense Run mode (zero Kafka credentials needed; replays the bundled `154`-record single-run Condense capture in `web/public/captures/condense_run_capture.ndjson` with Play, Pause, and `-10s` controls):
 
 ```bash
 npm --prefix web install
 npm run demo
 ```
 
-Then open `http://localhost:3030`. To point the local frontend at the live Condense Core edge API, set `NEXT_PUBLIC_BRIDGE_URL=https://app.condense.io/bd0c7171-c7de-48e0-a74e-29b315479fc6` in `web/.env.local`.
+Open `http://localhost:3030`. To connect a local frontend directly to our live Condense Core edge API, set `NEXT_PUBLIC_BRIDGE_URL=https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6` in `web/.env.local`.
 
-To create the 6 prefixed Kafka topics against a Condense sandbox cluster, copy `.env.example` to `.env.local`, fill in your Kafka SASL SCRAM-SHA-512 credentials, and run:
+To provision the 6 prefixed Kafka topics on a fresh Condense sandbox cluster, copy `.env.example` to `.env.local`, enter your Kafka SASL `SCRAM-SHA-512` credentials, and run:
 
 ```bash
 npm --prefix pipeline install
 npm run setup-topics
 ```
 
-## Disclosures (Configure 2026 Rules v1.1 & Kickoff Briefing)
+## Real vs. simulated scope & disclosures
 
-Per the 27 Nov 2026 Kickoff guidance ("Pre-built front end is completely fine. Please disclose it in your submission"):
-
-- **Pre-midnight baseline (committed 27 Nov 2026 before 00:00 IST, commit `ec18f9d`)**:
-  - Static frontend shell (`web/`, built with Next.js 15, React 19, Tailwind CSS v4, MapLibre GL JS v5, Three.js, Lucide icons) wired only to static preview fixtures (`web/src/lib/previewFixtures.ts`).
-  - Low-poly 3D commercial truck mesh (`web/public/models/reachline_truck.glb`, `38 KB`, modeled in Blender 4.5.3 LTS).
-  - Public OpenStreetMap NH-75 Shiradi Ghat corridor polyline (`web/public/geo/nh75_shiradi_real.json`, ODbL) and MapLibre public terrain tiles.
-- **Built strictly inside the 48-hour build window (28 Nov 2026, 00:00 IST onward)**:
-  - All five Condense Core streaming connectors (`reachline-sim`, `reachline-gate`, `reachline-reach`, `reachline-ledger`, `reachline-edge-api`), Dockerfiles, Kafka topic setup, 7-PGN J1939 codec, online RLS thermal observer, 3-policy ODE forward integrator, fail-closed replay ledger, SSE/polling live bridge wiring, unit tests, and live UI polish.
-- **General-purpose libraries**: Next.js, React, Tailwind CSS, MapLibre GL JS, Three.js, Lucide React, KafkaJS, and Node.js standard library modules.
-- **AI-assisted development**: AI coding, research, and visual critique tools (Gemini, Codex, Claude, DeepSeek, ChatGPT mockups) were used for prototyping, design review, physics auditing, and documentation. All architecture decisions, code changes, tests, and live deployments were reviewed and verified by Prince Jain.
+- **Real & live**: Real OpenStreetMap/SRTM NH-75 Shiradi Ghat elevation corridor (`web/public/geo/nh75_shiradi_real.json`, ODbL), real SAE J1939-71/73 8-byte CAN decoding, real 5-connector Kubernetes deployment & 6 managed Kafka topics on Zeliot Condense Core, live HTTP/2 SSE delivery, and real Kubernetes pod-restart replay testing.
+- **Simulated**: Fleet vehicles (`KA-19-AC-4109`, `KA-19-AC-4088`, `KA-19-AC-4012`), 1 Hz moving thermal plant telemetry, fault injections, and cab radio voice ACKs (`VHF-CH-04 / CAB-*`) are generated synthetically by `C1: reachline-sim 2.0`. REACHLINE is a dispatcher advisory console only and never sends automated CAN actuation commands to a vehicle ECU.
+- **Pre-midnight baseline (committed 27 Nov 2026 before 00:00 IST, commit `ec18f9d`)**, per Configure 2026 Kickoff disclosure guidance:
+  - Static Next.js 15 / React 19 / MapLibre GL JS v5 / Three.js frontend shell wired only to static preview fixtures.
+  - Low-poly 3D commercial truck mesh (`web/public/models/reachline_truck.glb`, `38 KB`, Blender 4.5.3 LTS) and OSM NH-75 corridor JSON.
+- **Built strictly inside the 48-hour hackathon window (28 to 29 Nov 2026)**:
+  - All 5 Condense Core connectors (`reachline-sim`, `reachline-gate`, `reachline-reach`, `reachline-ledger`, `reachline-edge-api`), Dockerfiles, Kafka topic setup, 7-PGN J1939 codec, integral-form RLS thermal observer, CAN-power GVW estimator, authoritative 3-branch forward ODE, fail-closed replay ledger, Condense HTTPS SSE bridge, live UI integration, tests, and observability alerts.
+- **AI-assisted development**: AI coding, audit, and diagram generation tools (Gemini, Codex, Claude, DeepSeek, ChatGPT) were used for prototyping, adversarial physics/code review, architecture visualization, and documentation. All architecture decisions, code edits, verification runs, and live Condense deployments were reviewed and executed by Prince Jain.

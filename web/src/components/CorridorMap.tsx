@@ -30,6 +30,8 @@ interface CorridorMapProps {
   hoveredKm: number | null;
   traceOpen: boolean;
   viewMode: "3d" | "2d";
+  breachCorridorKm?: number | null;
+  breachRelKm?: number | null;
 }
 
 interface ProjectedPin {
@@ -96,6 +98,8 @@ export function CorridorMap({
   hoveredKm,
   traceOpen,
   viewMode,
+  breachCorridorKm = BREACH_CORRIDOR_KM,
+  breachRelKm = null,
 }: CorridorMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -109,6 +113,10 @@ export function CorridorMap({
   viewModeRef.current = viewMode;
   const onSelectRef = useRef(onSelectVehicle);
   onSelectRef.current = onSelectVehicle;
+  const breachKmRef = useRef<number | null>(breachCorridorKm);
+  breachKmRef.current = breachCorridorKm;
+  const breachRelKmRef = useRef<number | null>(breachRelKm);
+  breachRelKmRef.current = breachRelKm;
 
   // All 3 featured corridor trucks share the exact same 3D Blender mesh for 100% spatial consistency!
   const truckPosesRef = useRef<TruckPose[]>([]);
@@ -173,15 +181,15 @@ export function CorridorMap({
       const target =
         selId === "4088"
           ? {
-              center: [75.6949, 12.8498] as [number, number],
-              zoom: isTraceOpen ? 14.12 : 14.48,
+              center: [75.6938, 12.8512] as [number, number],
+              zoom: 14.10,
               pitch: 54,
               bearing: -34,
             }
           : {
-              center: [75.6934, 12.8529] as [number, number],
-              zoom: 14.48,
-              pitch: 56,
+              center: [75.6922, 12.8520] as [number, number],
+              zoom: 14.18,
+              pitch: 55,
               bearing: -34,
             };
 
@@ -306,8 +314,15 @@ export function CorridorMap({
       const lm = NH75_LANDMARKS.find((l) => l.id === "layby1")!;
       const pt = pointAtKm(geom, lm.corridorKm);
       const highlighted = selId === "4109" && opt4109 === "layby1";
+      const dLayby = lm.corridorKm - vehicles["4109"].corridorKm;
       const subline =
-        selId === "4109" ? "+0.6 km  KM 243.4" : "KM 243.4  Pull-off";
+        selId === "4109"
+          ? dLayby > 0.05
+            ? `+${dLayby.toFixed(1)} km  KM 243.4`
+            : dLayby < -0.05
+              ? "Passed  KM 243.4"
+              : "At turnout  KM 243.4"
+          : "KM 243.4  Pull-off";
 
       addPin(
         "layby1",
@@ -350,12 +365,18 @@ export function CorridorMap({
     {
       const lm = NH75_LANDMARKS.find((l) => l.id === "bay2")!;
       const pt = pointAtKm(geom, lm.corridorKm);
-      const distLabel =
+      const dBay2 =
         selId === "4088"
-          ? "+1.5 km (3/3 open)"
+          ? Math.max(0, lm.corridorKm - vehicles["4088"].corridorKm)
           : selId === "4109"
-            ? "+3.0 km (3/3 open)"
-            : "3/3 open";
+            ? Math.max(0, lm.corridorKm - vehicles["4109"].corridorKm)
+            : null;
+      const distLabel =
+        dBay2 !== null
+          ? dBay2 > 0.05
+            ? `+${dBay2.toFixed(1)} km (3/3 open)`
+            : "At bay (3/3 open)"
+          : "3/3 open";
 
       addPin(
         "bay2",
@@ -371,7 +392,7 @@ export function CorridorMap({
             box-shadow:0 3px 10px rgba(15,23,42,0.38);
           "></div>
           <div style="
-            position:absolute;bottom:22px;left:50%;transform:translateX(-50%);
+            position:absolute;bottom:32px;left:50%;transform:translateX(-50%);
             background:rgba(255,255,255,0.97);
             border:1px solid rgba(255,255,255,0.92);
             border-radius:10px;padding:4px 11px;white-space:nowrap;
@@ -390,9 +411,10 @@ export function CorridorMap({
       );
     }
 
-    // 3. Red Transverse 110 °C Forecast Bar (shown ONLY when 4109 is active so 4109 never appears teleported in View 2!)
-    if (selId === "4109") {
-      const bPt = pointAtKm(geom, BREACH_CORRIDOR_KM);
+    // 3. Red Transverse 110 °C Forecast Bar (dynamically positioned from live C3 ODE; hidden when no breach predicted!)
+    if (selId === "4109" && breachKmRef.current !== null) {
+      const bPt = pointAtKm(geom, breachKmRef.current);
+      const relDist = breachRelKmRef.current ?? Math.max(0, breachKmRef.current - vehicles["4109"].corridorKm);
       const crossDeg = Math.round(
         bPt.bearingDeg + 90 - (mode === "3d" ? -34 : -38)
       );
@@ -422,7 +444,7 @@ export function CorridorMap({
             box-shadow:0 8px 22px -4px rgba(220,38,38,0.22);
             font-size:11.5px;font-weight:600;color:#B91C1C;
           ">
-            <span style="font-family:var(--font-jetbrains-mono),monospace;">1.0 km</span> 110 °C forecast
+            <span style="font-family:var(--font-jetbrains-mono),monospace;">${relDist.toFixed(2)} km</span> 110 °C forecast
           </div>
         </div>
         `
@@ -456,7 +478,7 @@ export function CorridorMap({
             ">
               <span style="width:7px;height:7px;border-radius:999px;background:#EF4444;display:inline-block;"></span>
               <span style="font-family:var(--font-jetbrains-mono),monospace;font-weight:700;">4109</span>
-              <span style="font-family:var(--font-jetbrains-mono),monospace;color:${isSelected ? "#FCA5A5" : "#DC2626"};font-weight:600;">${Math.round(v4109.coolantC)} °C</span>
+              <span style="font-family:var(--font-jetbrains-mono),monospace;color:${isSelected ? "#FCA5A5" : "#DC2626"};font-weight:600;">${Math.round(v4109.coolantC ?? 104)} °C</span>
               ${isSelected ? `<span style="color:#5EEAD4;font-weight:600;font-size:10.5px;">↑ Uphill</span>` : ""}
             </div>
           </div>
@@ -477,7 +499,7 @@ export function CorridorMap({
               position:absolute;top:30px;left:50%;transform:translateX(-50%);
               background:#0F172A;color:#FFFFFF;border-radius:999px;padding:3px 9px;
               white-space:nowrap;font-family:var(--font-jetbrains-mono),monospace;font-size:11px;font-weight:600;
-            ">4109 ${Math.round(v4109.coolantC)} °C</div>
+            ">4109 ${Math.round(v4109.coolantC ?? 104)} °C</div>
           </div>
           `;
 
@@ -513,7 +535,7 @@ export function CorridorMap({
             background:${isSelected ? "#0F172A" : "#D97706"};transform:translateY(-50%);
           "></div>
           <div style="
-            position:absolute;top:50%;right:40px;transform:translateY(-50%);
+            position:absolute;top:${v4088.corridorKm > 3.5 ? "calc(50% + 18px)" : "50%"};right:40px;transform:translateY(-50%);
             background:${isSelected ? "#0F172A" : "rgba(255,255,255,0.97)"};
             color:${isSelected ? "#FFFFFF" : "#0F172A"};
             border:1.5px solid ${isSelected ? "#D97706" : "rgba(217,119,6,0.55)"};
@@ -526,7 +548,7 @@ export function CorridorMap({
               <span style="color:${isSelected ? badgeColorDark : badgeColor};font-weight:600;margin-left:5px;">${badgeText}</span>
             </div>
             <div style="font-size:10px;color:${isSelected ? "#CBD5E1" : "#334155"};font-family:var(--font-jetbrains-mono),monospace;">
-              ${v4088.chainageLabel} ${isSelected ? `Oil ${Math.round(v4088.oilC)} °C live` : "(658 m)"}
+              ${v4088.chainageLabel} ${isSelected ? `Oil ${Math.round(v4088.oilC)} °C live` : `(${Math.round(pt.elevM)} m)`}
             </div>
           </div>
         </div>
@@ -1361,9 +1383,18 @@ export function CorridorMap({
         className="pointer-events-none absolute inset-0 overflow-hidden z-10"
       />
 
-      {/* Quiet bottom-right attribution anchored cleanly to corner (never floats mid-air!) */}
-      <div className="pointer-events-none absolute bottom-[5px] right-[20px] z-10 text-[9.5px] font-medium text-[#2F4739]/80 drop-shadow-[0_1px_1px_rgba(255,255,255,0.7)]">
-        © Esri · OSM · AWS
+      {/* Clickable bottom-right attribution crediting OpenStreetMap ODbL */}
+      <div className="pointer-events-auto absolute bottom-[5px] right-[20px] z-10 text-[9.5px] font-medium text-[#2F4739]/85 drop-shadow-[0_1px_1px_rgba(255,255,255,0.7)]">
+        © Esri ·{" "}
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline hover:text-[#0F172A]"
+        >
+          © OpenStreetMap contributors (ODbL)
+        </a>{" "}
+        · AWS Terrain
       </div>
     </div>
   );

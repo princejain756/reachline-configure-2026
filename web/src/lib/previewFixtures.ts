@@ -7,15 +7,15 @@ export interface CorridorMeta {
   totalInCorridor: number;
   alertsCount: number;
   nominalCount: number;
-  baseClockSeconds: number; // 14:03:01 IST
+  baseClockSeconds: number;
 }
 
 export const CORRIDOR_META: CorridorMeta = {
   corridorName: "Shiradi Ghat",
   elevationRange: "542 → 740 m",
-  totalInCorridor: 16,
+  totalInCorridor: 3,
   alertsCount: 3,
-  nominalCount: 13,
+  nominalCount: 0,
   baseClockSeconds: 14 * 3600 + 3 * 60 + 1,
 };
 
@@ -28,8 +28,6 @@ export interface LandmarkSpec {
   openCountLabel: string;
 }
 
-// Authentic NH-75 Bengaluru-origin chainage (decreases climbing east from Gundya toward Sakleshpur!):
-// Bay 1 (Gundya foot) KM 244.9 -> 4109 KM 244.0 -> Lay-by 1 KM 243.4 (+0.6 km) -> 110 C KM 243.0 (+1.0 km) -> 4088 KM 242.5 (+1.5 km) -> Sakleshpur Bay 2 KM 241.0 (+3.0 km)!
 export const NH75_LANDMARKS: LandmarkSpec[] = [
   {
     id: "bay1",
@@ -37,7 +35,7 @@ export const NH75_LANDMARKS: LandmarkSpec[] = [
     corridorKm: 0.5,
     chainageLabel: "KM 244.9",
     elevM: 542,
-    openCountLabel: "1/2 open",
+    openCountLabel: "1/2 open (sim)",
   },
   {
     id: "layby1",
@@ -45,7 +43,7 @@ export const NH75_LANDMARKS: LandmarkSpec[] = [
     corridorKm: 2.05,
     chainageLabel: "KM 243.4",
     elevM: 589,
-    openCountLabel: "1/1 open",
+    openCountLabel: "1/1 open (sim)",
   },
   {
     id: "bay2",
@@ -53,11 +51,11 @@ export const NH75_LANDMARKS: LandmarkSpec[] = [
     corridorKm: 4.45,
     chainageLabel: "KM 241.0",
     elevM: 740,
-    openCountLabel: "3/3 open",
+    openCountLabel: "3/3 open (sim)",
   },
 ];
 
-export const BREACH_CORRIDOR_KM = 2.45; // Exact +1.0 km ahead of 4109 (KM 243.0)
+export const BREACH_CORRIDOR_KM = 2.09;
 
 export interface GradeSegment {
   startKm: number;
@@ -85,13 +83,13 @@ export const DISPATCH_OPTIONS_4109: DispatchOption4109[] = [
     id: "layby1",
     title: "Pull off at Ghat Turnout",
     ctaLabel: "Hold to Send Turnout Advisory",
-    cabPreview: "PULL OFF GHAT TURNOUT (KM 243.4) — COOL TO ≤90 °C",
+    cabPreview: "PULL OFF GHAT TURNOUT (KM 243.4) - FAST IDLE COOL TO <=90 C",
   },
   {
     id: "gear3",
-    title: "Hold Gear 3 (≤12 km/h) to Sakleshpur",
-    ctaLabel: "Hold to Send Gear 3 Advisory",
-    cabPreview: "SHIFT GEAR 3 ≤12 KM/H TO SAKLESHPUR — PEAK 107 °C",
+    title: "Downshift Gear 2 (<=11 km/h)",
+    ctaLabel: "Hold to Send Gear 2 Advisory",
+    cabPreview: "SHIFT GEAR 2 (<=11 KM/H) TO SAKLESHPUR - MONITOR SPN 110",
   },
 ];
 
@@ -100,39 +98,44 @@ export interface ForecastPoint {
   tempC: number;
 }
 
-// Reconciled thermal & kinematic physics for 4109:
-// - Current 18 km/h (5.0 m/s): 0.6 km = 2m 00s (107.6 °C), 1.0 km = 3m 20s (110.0 °C derate, +1m 20s margin).
-// - Option A (Lay-by 1): 2m drive (0.6 km @ 18 km/h) + 20m cool to 88 °C + 8m climb (2.4 km @ 18 km/h) = 30m exact!
-// - Option B (Gear 3 <=12 km/h): 3.0 km @ 12 km/h = 15m exact; peaks at 107.0 °C (+7.8%), cools to 101.8 °C (+5.2%), thin 3 °C margin.
 export const FORECAST_4109 = {
+  baseline_outcome: "breaches_derate" as const,
+  breachKm: 0.64,
+  breachEtaSec: 155,
+  turnoutPassed: false,
+  turnoutDistKm: 0.6,
+  destDistKm: 3.0,
+  turnoutEtaSec: 144,
+  cooldownSec: 460,
+  marginSec: 11,
+  recommended_option_id: "layby1" as const,
   current18Kmh: [
-    { km: 0.0, tempC: 104.0 },
-    { km: 0.3, tempC: 105.8 },
-    { km: 0.6, tempC: 107.6 },
-    { km: 0.8, tempC: 108.8 },
-    { km: 1.0, tempC: 110.0 },
+    { km: 0.0, tempC: 104.2 },
+    { km: 0.2, tempC: 106.0 },
+    { km: 0.4, tempC: 107.9 },
+    { km: 0.6, tempC: 109.7 },
+    { km: 0.64, tempC: 110.0 },
   ] as ForecastPoint[],
   layby1Approach: [
-    { km: 0.0, tempC: 104.0 },
-    { km: 0.3, tempC: 105.8 },
-    { km: 0.6, tempC: 107.6 },
+    { km: 0.0, tempC: 104.2 },
+    { km: 0.3, tempC: 106.9 },
+    { km: 0.6, tempC: 109.6 },
   ] as ForecastPoint[],
   layby1PostCool: [
-    { km: 0.6, tempC: 88.0 },
+    { km: 0.6, tempC: 90.0 },
     { km: 1.2, tempC: 93.4 },
-    { km: 1.8, tempC: 96.8 },
-    { km: 2.4, tempC: 98.4 },
-    { km: 3.0, tempC: 99.1 },
+    { km: 1.8, tempC: 94.8 },
+    { km: 2.4, tempC: 94.1 },
+    { km: 3.0, tempC: 93.2 },
   ] as ForecastPoint[],
   gear3Alt: [
-    { km: 0.0, tempC: 104.0 },
+    { km: 0.0, tempC: 104.2 },
     { km: 0.4, tempC: 105.4 },
-    { km: 0.8, tempC: 106.5 },
-    { km: 1.2, tempC: 107.0 },
-    { km: 1.6, tempC: 105.9 },
-    { km: 2.1, tempC: 104.2 },
-    { km: 2.6, tempC: 102.7 },
-    { km: 3.0, tempC: 101.8 },
+    { km: 0.8, tempC: 104.5 },
+    { km: 1.2, tempC: 102.6 },
+    { km: 1.8, tempC: 99.1 },
+    { km: 2.4, tempC: 95.8 },
+    { km: 3.0, tempC: 92.6 },
   ] as ForecastPoint[],
 };
 
@@ -141,14 +144,13 @@ export interface CoolantHistorySample {
   tempC: number;
 }
 
-// Strictly linear 61s window: 14:02:00 (0s) -> 14:03:01 (61s).
 export const HISTORY_4088 = {
   windowSeconds: 61,
-  lastValidSec: 41, // 14:02:41
+  lastValidSec: 41,
   lastValidTempC: 101,
-  faultStartSec: 42, // 14:02:42 (SPN 110 = 0xFE Error Indicator; 20 faulted samples masked to dlq.v1)
-  autoLockSec: 56, // 14:02:56 (exact 15s SLA after 14:02:41)
-  nowSec: 61, // 14:03:01
+  faultStartSec: 42,
+  autoLockSec: 56,
+  nowSec: 61,
   samples: [
     { sec: 0, tempC: 100 },
     { sec: 23, tempC: 100 },
@@ -172,7 +174,7 @@ export interface VehiclePreviewState {
   corridorKm: number;
   chainageLabel: string;
   lateralOffsetM: number;
-  coolantC: number;
+  coolantC: number | null;
   oilC: number;
   speedKmh: number;
   gearLabel: string;
@@ -186,27 +188,20 @@ export interface VehiclePreviewState {
   j1939ValidCaption?: string;
 }
 
-// Authentic SAE J1939-71 PGN 65262 (Engine Temperature 1) with SPN-level signal masking:
-// B1 = SPN 110 Coolant (1 C/bit, -40 offset; 0xFE = Parameter Error Indicator -> masked to dlq.v1)
-// B2 = SPN 174 Fuel Temp (1 C/bit, -40 offset -> passed live)
-// B3-B4 = SPN 175 Engine Oil Temp (0.03125 C/bit LE, -273 offset -> passed live as degraded backup thermal signal!)
-//   4109: 115.0 C = 0x3080 -> [80, 30]
-//   4088: 112.0 C = 0x3020 -> [20, 30]
-//   4012:  94.0 C = 0x2DE0 -> [E0, 2D]
 export const INITIAL_VEHICLES: Record<VehicleId, VehiclePreviewState> = {
   "4109": {
     id: "4109",
     plate: "KA-19-AC-4109",
-    model: "Tata Prima 5530.S (38 t)",
+    model: "Heavy Tractor 6x4 (55 t class, sim)",
     driverName: "Ramesh Gowda",
-    driverPhone: "+91 98452 61904",
+    driverPhone: "VHF-CH-04 / CAB-4109",
     corridorKm: 1.45,
     chainageLabel: "KM 244.0",
     lateralOffsetM: 0,
     coolantC: 104,
     oilC: 115,
-    speedKmh: 18,
-    gearLabel: "G4 (1,280 rpm)",
+    speedKmh: 15,
+    gearLabel: "G3 (1,393 rpm)",
     gradeLabel: "+7.8%",
     staleSeconds: 0,
     statusKind: "critical",
@@ -226,16 +221,16 @@ export const INITIAL_VEHICLES: Record<VehicleId, VehiclePreviewState> = {
   "4088": {
     id: "4088",
     plate: "KA-19-AC-4088",
-    model: "Ashok Leyland AVTR 4825 (41 t)",
+    model: "Heavy Tractor 6x4 (48 t class, sim)",
     driverName: "Suresh Shetty",
-    driverPhone: "+91 98451 73218",
+    driverPhone: "VHF-CH-04 / CAB-4088",
     corridorKm: 2.95,
     chainageLabel: "KM 242.5",
     lateralOffsetM: 0,
     coolantC: 101,
     oilC: 112,
-    speedKmh: 19,
-    gearLabel: "G4 (1,340 rpm)",
+    speedKmh: 15.5,
+    gearLabel: "G3 (1,440 rpm)",
     gradeLabel: "+6.4%",
     staleSeconds: 20,
     statusKind: "locked",
@@ -266,14 +261,14 @@ export const INITIAL_VEHICLES: Record<VehicleId, VehiclePreviewState> = {
   "4012": {
     id: "4012",
     plate: "KA-19-AC-4012",
-    model: "BharatBenz 5228TT (35 t)",
+    model: "Heavy Tractor 6x4 (52 t class, sim)",
     driverName: "Mahesh Nayak",
-    driverPhone: "+91 98453 19406",
+    driverPhone: "VHF-CH-04 / CAB-4012",
     corridorKm: 0.5,
     chainageLabel: "KM 244.9",
     lateralOffsetM: -18,
-    coolantC: 89,
-    oilC: 94,
+    coolantC: 105,
+    oilC: 108,
     speedKmh: 0,
     gearLabel: "N (680 rpm)",
     gradeLabel: "+0.0%",
@@ -281,16 +276,16 @@ export const INITIAL_VEHICLES: Record<VehicleId, VehiclePreviewState> = {
     statusKind: "bay",
     j1939Pgn: "PGN 65262 (ET1)",
     j1939Bytes: [
-      { byteIndex: "B1", hex: "81", role: "data" },
-      { byteIndex: "B2", hex: "5C", role: "data" },
-      { byteIndex: "B3", hex: "E0", role: "data" },
-      { byteIndex: "B4", hex: "2D", role: "data" },
+      { byteIndex: "B1", hex: "91", role: "data" },
+      { byteIndex: "B2", hex: "5E", role: "data" },
+      { byteIndex: "B3", hex: "A0", role: "data" },
+      { byteIndex: "B4", hex: "2F", role: "data" },
       { byteIndex: "B5", hex: "FF", role: "unused" },
       { byteIndex: "B6", hex: "FF", role: "unused" },
-      { byteIndex: "B7", hex: "55", role: "data" },
+      { byteIndex: "B7", hex: "58", role: "data" },
       { byteIndex: "B8", hex: "FF", role: "unused" },
     ],
-    j1939Caption: "SPN 110: 89 °C  |  Fuel: 52 °C  |  Oil: 94 °C",
+    j1939Caption: "SPN 110: 105 °C  |  Fuel: 54 °C  |  Oil: 108 °C",
   },
 };
 
@@ -300,4 +295,18 @@ export function formatIstClock(totalSeconds: number): string {
   const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
   const ss = String(s % 60).padStart(2, "0");
   return `${hh}:${mm}:${ss} IST`;
+}
+
+export function formatIstMs(ms: number): string {
+  const d = new Date(ms);
+  const secs =
+    (d.getUTCHours() * 3600 +
+      d.getUTCMinutes() * 60 +
+      d.getUTCSeconds() +
+      19800) %
+    86400;
+  const hh = String(Math.floor(secs / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((secs % 3600) / 60)).padStart(2, "0");
+  const ss = String(secs % 60).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
 }

@@ -1,6 +1,7 @@
 {
   "name": "reachline-configure-2026",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "description": "REACHLINE: Real-time active-duty thermal reach triage for NH-75 Shiradi Ghat (Configure 2026)",
   "scripts": {
