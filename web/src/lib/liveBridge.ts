@@ -41,6 +41,16 @@ export interface LiveReceipt {
   ledger_offset?: string;
 }
 
+export interface LiveForecastOption {
+  id: string;
+  title: string;
+  total_min: number;
+  whole_maneuver_peak_c: number;
+  arrival_temp_c: number;
+  summary: string;
+  cab_preview: string;
+}
+
 export interface LiveForecastData {
   breachKm: number;
   breachEtaSec: number;
@@ -50,6 +60,7 @@ export interface LiveForecastData {
   layby1Approach: { km: number; tempC: number }[];
   layby1PostCool: { km: number; tempC: number }[];
   gear3Alt: { km: number; tempC: number }[];
+  options?: LiveForecastOption[];
 }
 
 export interface LiveVehicleAdvisory {

@@ -42,8 +42,22 @@ export function CondenseTraceDrawer({
   const liveP50 = liveMetrics?.pipeline_latency?.p50_ms;
   const liveP95 = liveMetrics?.pipeline_latency?.p95_ms;
 
-  const displayBytes =
-    vehicle.id === "4088" && truck4088Reconnected
+  const liveBytesHex = liveAdvisory?.j1939?.bytes_hex;
+  const hasLiveBytes =
+    liveConnected && !showingValidSnapshot && Array.isArray(liveBytesHex) && liveBytesHex.length === 8;
+
+  const displayBytes = hasLiveBytes
+    ? liveBytesHex.map((hex, i) => ({
+        byteIndex: `B${i + 1}`,
+        hex: String(hex).toUpperCase(),
+        role:
+          i === 0 && isQuarantined
+            ? ("fault" as const)
+            : i === 4 || i === 5 || i === 7
+              ? ("unused" as const)
+              : ("data" as const),
+      }))
+    : vehicle.id === "4088" && truck4088Reconnected
       ? [
           { byteIndex: "B1", hex: "8B", role: "data" as const },
           ...vehicle.j1939Bytes.slice(1),
@@ -52,9 +66,16 @@ export function CondenseTraceDrawer({
         ? vehicle.j1939ValidBytes!
         : vehicle.j1939Bytes;
 
-  const displayCaption =
-    vehicle.id === "4088" && truck4088Reconnected
-      ? "B1=0x8B (99 °C valid)  |  Fuel 65 °C  |  Oil 112 °C"
+  const liveOilRounded = Math.round(liveAdvisory?.oil_c ?? vehicle.oilC);
+  const liveFuelRounded = Math.round(liveAdvisory?.fuel_c ?? 62);
+  const liveCoolRounded = Math.round(liveAdvisory?.coolant_c ?? vehicle.coolantC);
+
+  const displayCaption = hasLiveBytes
+    ? isQuarantined
+      ? `B1=0xFE (Error masked)  |  Fuel ${liveFuelRounded} °C  |  Oil ${liveOilRounded} °C live`
+      : `SPN 110: ${liveCoolRounded} °C  |  Fuel: ${liveFuelRounded} °C  |  Oil: ${liveOilRounded} °C`
+    : vehicle.id === "4088" && truck4088Reconnected
+      ? `B1=0x8B (99 °C valid)  |  Fuel ${liveFuelRounded} °C  |  Oil ${liveOilRounded} °C`
       : showingValidSnapshot
         ? vehicle.j1939ValidCaption!
         : vehicle.j1939Caption;
@@ -245,7 +266,7 @@ export function CondenseTraceDrawer({
               fontWeight="600"
               fill={isQuarantined ? "#B91C1C" : "#0F766E"}
             >
-              {isQuarantined ? "MASK SPN 110 (20×)" : "PASS ALL SPNs"}
+              {isQuarantined ? `MASK SPN 110 (${liveDlqTotal}×)` : "PASS ALL SPNs"}
             </text>
 
             {/* Edge 2 -> 3 (Clean Feed receives live SPN 174/175 even when SPN 110 is masked!) */}
@@ -301,7 +322,7 @@ export function CondenseTraceDrawer({
               fontWeight="500"
               fill="#0F766E"
             >
-              {isQuarantined ? "Oil 112 °C live" : "All live"}
+              {isQuarantined ? `Oil ${liveOilRounded} °C live` : "All live"}
             </text>
 
             {/* Edge 3 -> 4 */}
@@ -378,9 +399,11 @@ export function CondenseTraceDrawer({
             >
               {isQuarantined
                 ? showKafkaMeta
-                  ? "dlq.v1: 20 SPN 110 errors"
-                  : "Quarantine: 20 SPN 110 masked"
-                : "Quarantine: 0 masked"}
+                  ? `dlq.v1: ${liveDlqTotal} SPN 110 errors`
+                  : `Quarantine: ${liveDlqTotal} SPN 110 masked`
+                : liveAdvisory?.observer_state
+                  ? `RLS UA=${liveAdvisory.observer_state.ua_scale_est} · RMSE ${liveAdvisory.observer_state.rmse_c} °C · reord ${liveAdvisory.observer_state.reordered_frames}`
+                  : "Quarantine: 0 masked"}
             </text>
           </svg>
 

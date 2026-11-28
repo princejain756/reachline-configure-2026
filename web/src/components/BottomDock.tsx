@@ -21,6 +21,7 @@ interface BottomDockProps {
   onSimulateBlackout?: () => void;
   liveConnected?: boolean;
   liveLatencyP50Ms?: number | null;
+  coolantC4109?: number;
 }
 
 export function BottomDock({
@@ -40,6 +41,7 @@ export function BottomDock({
   onSimulateBlackout,
   liveConnected = false,
   liveLatencyP50Ms = null,
+  coolantC4109 = 104,
 }: BottomDockProps) {
   const [simMenuOpen, setSimMenuOpen] = useState(false);
   const is4088Faulted = !truck4088Reconnected;
@@ -57,7 +59,7 @@ export function BottomDock({
     },
     {
       id: "4109",
-      label: advisorySent4109 ? "Sent" : "104 °C (2m)",
+      label: advisorySent4109 ? "Sent" : `${Math.round(coolantC4109)} °C`,
       accent: "crimson",
     },
   ];

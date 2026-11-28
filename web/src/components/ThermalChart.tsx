@@ -331,21 +331,21 @@ function ForecastChart4109({
               stroke="#FFFFFF"
               strokeWidth={1.2}
             />
-            {/* Cooldown + unified <=90 °C resume note placed right at Ghat Turnout */}
+            {/* Cooldown + unified <=90 °C resume note placed cleanly with zero overlap! */}
             <text
-              x={xOf(0.66)}
-              y={yOf(84.6)}
-              fontSize="9"
+              x={xOf(0.14)}
+              y={yOf(84.4)}
+              fontSize="8.8"
               fontWeight={600}
               fill="#0F766E"
             >
               6.5m fast-idle → 88 °C (≤90 °C)
             </text>
             <text
-              x={xOf(2.94)}
-              y={yOf(laybyFinal.tempC) + 12}
+              x={xOf(2.96)}
+              y={Math.max(padT + 22, yOf(laybyFinal.tempC) - 7)}
               textAnchor="end"
-              fontSize="9.2"
+              fontSize="9"
               fontWeight={600}
               fill="#0F766E"
             >

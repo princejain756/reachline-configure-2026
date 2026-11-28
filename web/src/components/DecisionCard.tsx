@@ -176,7 +176,16 @@ export function DecisionCard({
             />
           </div>
 
-          {/* Two Clean, Honest Tradeoff Options (zero nonsensical 4088 stall block + exact 30m ETA!) */}
+          {/* Two Clean, Honest Tradeoff Options (live ODE totals & peaks from Condense C3!) */}
+          {(() => {
+            const liveOptA = liveAdvisory?.forecast?.options?.find((o) => o.id === "layby1");
+            const liveOptB = liveAdvisory?.forecast?.options?.find((o) => o.id === "gear3");
+            const peakA = liveOptA ? liveOptA.whole_maneuver_peak_c.toFixed(1) : "107.6";
+            const totalMinA = liveOptA ? liveOptA.total_min : 17;
+            const peakB = liveOptB ? Math.round(liveOptB.whole_maneuver_peak_c) : 107;
+            const totalMinB = liveOptB ? liveOptB.total_min : 15;
+            const marginB = Math.max(0, 110 - peakB);
+            return (
           <div className="mt-2.5 space-y-1.5">
             <button
               type="button"
@@ -195,13 +204,13 @@ export function DecisionCard({
                   Pull off at Ghat Turnout
                 </span>
                 <span className="font-mono-tech text-[11.5px] font-semibold text-[#0F172A] shrink-0">
-                  17m total
+                  {totalMinA}m total
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[#334155]">
-                <span>2m drive + 6.5m fast-idle (1,150 rpm) + 8.5m</span>
+                <span>Approach + fast-idle (1,150 rpm) + resume</span>
                 <span className="font-mono-tech text-[10.5px] text-[#0F766E] font-semibold shrink-0">
-                  107.6 °C peak
+                  {peakA} °C peak
                 </span>
               </div>
             </button>
@@ -223,19 +232,21 @@ export function DecisionCard({
                   Downshift Gear 2 (1,780 rpm · ≤12 km/h)
                 </span>
                 <span className="font-mono-tech text-[11.5px] font-semibold text-[#334155] shrink-0">
-                  15m total
+                  {totalMinB}m total
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
                 <span className="text-[#92400E] font-medium">
-                  Fan +39% surge; thin 3 °C derate margin
+                  Fan +39% surge; {marginB} °C derate margin
                 </span>
                 <span className="font-mono-tech text-[10.5px] text-[#334155] shrink-0">
-                  107 °C peak
+                  {peakB} °C peak
                 </span>
               </div>
             </button>
           </div>
+            );
+          })()}
 
           {/* Primary Hold-to-Send Obsidian Pill CTA */}
           <div className="mt-3">

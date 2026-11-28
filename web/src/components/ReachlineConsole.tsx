@@ -392,6 +392,7 @@ export function ReachlineConsole() {
         onSimulateBlackout={live.connected ? handleSimulateBlackout : undefined}
         liveConnected={live.connected}
         liveLatencyP50Ms={live.metrics?.pipeline_latency.p50_ms ?? null}
+        coolantC4109={mergedVehicles["4109"].coolantC}
       />
     </div>
   );

@@ -36,7 +36,7 @@ export function createReachStore() {
 }
 
 // True 1-second Euler forward ODE integrator using C3's ONLINE ESTIMATED cooling & mass (zero circularity!)
-export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, ambientC, massEstKg, uaScaleEst }) {
+export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, ambientC, massEstKg, uaScaleEst, observedFanPct = 46.6 }) {
   const cTh = 420.0;
   const g = 9.81;
   const crr = 0.0065;
@@ -46,15 +46,19 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   const bay2Km = 4.45;
   const remToBay2 = Math.max(0.2, bay2Km - startKm);
   const remToTurnout = Math.max(0.0, turnoutKm - startKm);
+  const curFan = Math.max(25, Math.min(95, Number(observedFanPct) || 46.6));
+  // Gear 2 downshift raises RPM ~1.62x (1,095 -> 1,780 rpm) -> proportional fan surge; fast-idle at turnout uses ~65% fan
+  const gear2Fan = Math.min(95, curFan * 1.62);
+  const turnoutFan = Math.min(90, Math.max(60, curFan * 1.35));
 
-  function simStep(km, tempC, spdKmh, fanPctNominal) {
+  function simStep(km, tempC, spdKmh, fanPct) {
     const gr = gradeAtKm(km);
     const v = spdKmh / 3.6;
     const fRes = v > 0.1 ? massEstKg * g * (Math.sin(Math.atan(gr / 100)) + crr) + 4.06 * v * v : 0;
-    const pEng = v > 0.1 ? ((fRes * v) / 1000) / etaDl + 14.0 * Math.pow(fanPctNominal / 100, 3) : 18.0;
+    const pEng = v > 0.1 ? ((fRes * v) / 1000) / etaDl + 14.0 * Math.pow(fanPct / 100, 3) : 18.0;
     const qIn = kRej * pEng;
     const thermo = Math.max(0, Math.min(1, (tempC - 84.0) / 11.0));
-    const ua = uaScaleEst * (0.42 + 1.15 * (fanPctNominal / 100) + 0.018 * spdKmh);
+    const ua = uaScaleEst * (0.42 + 1.15 * (fanPct / 100) + 0.018 * spdKmh);
     const qRad = ua * (0.25 + 0.75 * thermo) * Math.max(0, tempC - ambientC);
     return {
       nextTemp: Math.max(75, Math.min(118, tempC + (qIn - qRad) / cTh)),
@@ -67,11 +71,11 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   let k1 = startKm, t1 = startCoolantC, breachKm = null, breachSec = null;
   const spd1 = Math.max(10, speedKmh || 18);
   for (let s = 1; s <= 900 && k1 < bay2Km; s++) {
-    const r = simStep(k1, t1, spd1, 52);
+    const r = simStep(k1, t1, spd1, curFan);
     k1 = r.nextKm;
     t1 = r.nextTemp;
     const relKm = Number((k1 - startKm).toFixed(2));
-    if (s % 40 === 0) currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
+    if (s % 25 === 0) currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
     if (breachKm === null && t1 >= DERATE_LIMIT_C) {
       breachKm = relKm;
       breachSec = s;
@@ -82,6 +86,7 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   if (breachKm === null) {
     breachKm = Number(remToBay2.toFixed(2));
     breachSec = Math.round((remToBay2 / spd1) * 3600);
+    currentPts.push({ km: breachKm, tempC: Number(t1.toFixed(1)) });
   }
 
   // Branch 2: Option A (Pull off at Ghat Turnout + fast idle cool to 88 C + resume climb to Bay 2)
@@ -89,11 +94,11 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   let k2 = startKm, t2 = startCoolantC, approachSec = 0, wholePeakA = startCoolantC;
   while (k2 < turnoutKm && approachSec < 600) {
     approachSec += 1;
-    const r = simStep(k2, t2, spd1, 52);
+    const r = simStep(k2, t2, spd1, curFan);
     k2 = r.nextKm;
     t2 = r.nextTemp;
     wholePeakA = Math.max(wholePeakA, t2);
-    if (approachSec % 40 === 0) laybyApproach.push({ km: Number((k2 - startKm).toFixed(2)), tempC: Number(t2.toFixed(1)) });
+    if (approachSec % 30 === 0) laybyApproach.push({ km: Number((k2 - startKm).toFixed(2)), tempC: Number(t2.toFixed(1)) });
   }
   laybyApproach.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(t2.toFixed(1)) });
 
@@ -102,7 +107,7 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   let tCool = t2;
   while (tCool > 88.0 && coolSec < 1800) {
     coolSec += 1;
-    const r = simStep(turnoutKm, tCool, 0, 82);
+    const r = simStep(turnoutKm, tCool, 0, turnoutFan);
     tCool = r.nextTemp;
   }
 
@@ -111,7 +116,7 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   let k2b = turnoutKm, t2b = tCool, postSec = 0;
   while (k2b < bay2Km && postSec < 1200) {
     postSec += 1;
-    const r = simStep(k2b, t2b, 16, 68);
+    const r = simStep(k2b, t2b, 15, gear2Fan * 0.92);
     k2b = r.nextKm;
     t2b = r.nextTemp;
     wholePeakA = Math.max(wholePeakA, t2b);
@@ -120,16 +125,16 @@ export function forwardIntegratePolicies({ startKm, startCoolantC, speedKmh, amb
   laybyPostCool.push({ km: Number(remToBay2.toFixed(2)), tempC: Number(t2b.toFixed(1)) });
   const totalMinA = Math.max(1, Math.round((approachSec + coolSec + postSec) / 60));
 
-  // Branch 3: Option B (Shift to Gear 3 <= 12 km/h, high-RPM fan surge all the way to Sakleshpur Bay)
+  // Branch 3: Option B (Shift to Gear 2 <= 12 km/h, high-RPM 1,780 rpm fan surge all the way to Sakleshpur Bay)
   const gear3Pts = [{ km: 0.0, tempC: Number(startCoolantC.toFixed(1)) }];
   let k3 = startKm, t3 = startCoolantC, sec3 = 0, wholePeakB = startCoolantC;
   while (k3 < bay2Km && sec3 < 1500) {
     sec3 += 1;
-    const r = simStep(k3, t3, 12.0, 92);
+    const r = simStep(k3, t3, 12.0, gear2Fan);
     k3 = r.nextKm;
     t3 = r.nextTemp;
     wholePeakB = Math.max(wholePeakB, t3);
-    if (sec3 % 110 === 0) gear3Pts.push({ km: Number((k3 - startKm).toFixed(2)), tempC: Number(t3.toFixed(1)) });
+    if (sec3 % 90 === 0) gear3Pts.push({ km: Number((k3 - startKm).toFixed(2)), tempC: Number(t3.toFixed(1)) });
   }
   gear3Pts.push({ km: Number(remToBay2.toFixed(2)), tempC: Number(t3.toFixed(1)) });
   const totalMinB = Math.max(1, Math.round(sec3 / 60));
@@ -183,10 +188,10 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       lastValidCoolantC: vid === "4088" ? 101.0 : (norm.j1939.coolant_c ?? 100.0),
       lastValidCoolantMs: evTime,
       maskedStreakSec: Number(norm.scenario_meta?.truck4088_fault_ticks || 0),
-      // Online RLS estimator state (starts from generic fleet prior: 38t, uaScale 0.90 -> converges online!)
+      // Online RLS estimator state (starts from generic heavy tractor-trailer prior: 39t, uaScale 0.90 -> converges online!)
       uaScaleEst: 0.90,
       rlsP: 0.25,
-      massEstKg: 38_000,
+      massEstKg: 39_000,
       residualCount: 0,
       residualSqSum: 0,
       reorderedCount: 0,
@@ -275,12 +280,15 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
           vState.residualCount += 1;
           vState.residualSqSum += tempErr * tempErr;
         }
-        // Online mass estimate from wheel force = torque * ratio / r_wheel vs grade
-        const gr = Math.max(0.02, (norm.gps.grade_pct || 6.5) / 100);
-        const gRatio = norm.j1939.gear_num === 3 ? 4.15 : 2.72;
-        const fWheel = (torqueNm * gRatio * 4.30 * 0.90) / 0.51;
-        const mInst = Math.max(28_000, Math.min(48_000, fWheel / (9.81 * (gr + 0.0065))));
-        vState.massEstKg = vState.massEstKg * 0.85 + mInst * 0.15;
+        // Online mass estimate from unsaturated torque (<98% ECU limit) so full-load torque clamp never underestimates GVW!
+        const tqPct = Number(norm.j1939.torque_pct || 0);
+        if (tqPct > 15 && tqPct < 98) {
+          const gr = Math.max(0.02, (norm.gps.grade_pct || 6.5) / 100);
+          const gRatio = norm.j1939.gear_num === 2 ? 6.20 : norm.j1939.gear_num === 3 ? 4.15 : 2.72;
+          const fWheel = (torqueNm * gRatio * 4.30 * 0.90) / 0.51;
+          const mInst = Math.max(28_000, Math.min(48_000, fWheel / (9.81 * (gr + 0.0065))));
+          vState.massEstKg = vState.massEstKg * 0.85 + mInst * 0.15;
+        }
       }
 
       vState.maskedStreakSec = 0;
@@ -322,6 +330,7 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       ambientC: liveJ1939.ambient_c ?? 31.5,
       massEstKg: vState.massEstKg,
       uaScaleEst: vState.uaScaleEst,
+      observedFanPct: liveJ1939.fan_pct,
     });
   } else if ((liveJ1939.coolant_c ?? 0) >= 101 && Number(livePos.grade_pct) >= 4) {
     statusKind = "critical";
@@ -333,6 +342,7 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       ambientC: liveJ1939.ambient_c ?? 31.5,
       massEstKg: vState.massEstKg,
       uaScaleEst: vState.uaScaleEst,
+      observedFanPct: liveJ1939.fan_pct,
     });
   } else {
     statusKind = "bay";
