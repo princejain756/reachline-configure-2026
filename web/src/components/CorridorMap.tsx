@@ -30,6 +30,7 @@ interface CorridorMapProps {
   hoveredKm: number | null;
   traceOpen: boolean;
   viewMode: "3d" | "2d";
+  cameraResetNonce?: number;
   breachCorridorKm?: number | null;
   breachRelKm?: number | null;
 }
@@ -98,6 +99,7 @@ export function CorridorMap({
   hoveredKm,
   traceOpen,
   viewMode,
+  cameraResetNonce = 0,
   breachCorridorKm = BREACH_CORRIDOR_KM,
   breachRelKm = null,
 }: CorridorMapProps) {
@@ -111,6 +113,10 @@ export function CorridorMap({
   const mapReadyRef = useRef(false);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const traceOpenRef = useRef(traceOpen);
+  traceOpenRef.current = traceOpen;
   const onSelectRef = useRef(onSelectVehicle);
   onSelectRef.current = onSelectVehicle;
   const breachKmRef = useRef<number | null>(breachCorridorKm);
@@ -622,6 +628,7 @@ export function CorridorMap({
   useEffect(() => {
     let cancelled = false;
     let map: maplibregl.Map | null = null;
+    let cleanupCompass: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current) return;
@@ -957,6 +964,42 @@ export function CorridorMap({
         "top-right"
       );
 
+      const compassBtn = containerRef.current?.querySelector(
+        ".maplibregl-ctrl-compass"
+      ) as HTMLButtonElement | null;
+      if (compassBtn) {
+        const compassLabel = "Drag to rotate map, click to reset corridor view";
+        compassBtn.title = compassLabel;
+        compassBtn.setAttribute("aria-label", compassLabel);
+        let downPos: { x: number; y: number } | null = null;
+        const onPointerDown = (e: PointerEvent) => {
+          downPos = { x: e.clientX, y: e.clientY };
+        };
+        const onCompassClick = (e: MouseEvent) => {
+          const wasClick =
+            downPos === null ||
+            Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) < 6;
+          downPos = null;
+          if (!wasClick || !map || !geomRef.current || !mapReadyRef.current) return;
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          applyCamera(
+            map,
+            geomRef.current,
+            viewModeRef.current,
+            selectedIdRef.current,
+            traceOpenRef.current,
+            480
+          );
+        };
+        compassBtn.addEventListener("pointerdown", onPointerDown);
+        compassBtn.addEventListener("click", onCompassClick, true);
+        cleanupCompass = () => {
+          compassBtn.removeEventListener("pointerdown", onPointerDown);
+          compassBtn.removeEventListener("click", onCompassClick, true);
+        };
+      }
+
       // Three.js Custom Layer: Renders ALL THREE featured corridor trucks uniformly with reachline_truck.glb!
       let threeScene: THREE.Scene | null = null;
       let threeCamera: THREE.Camera | null = null;
@@ -1185,6 +1228,8 @@ export function CorridorMap({
     return () => {
       cancelled = true;
       mapReadyRef.current = false;
+      cleanupCompass?.();
+      cleanupCompass = null;
       for (const p of pinsRef.current) p.el.remove();
       pinsRef.current = [];
       if (hoverPinRef.current) {
@@ -1274,6 +1319,15 @@ export function CorridorMap({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode]);
+
+  useEffect(() => {
+    if (cameraResetNonce <= 0) return;
+    const map = mapRef.current;
+    const geom = geomRef.current;
+    if (!map || !geom || !mapReadyRef.current) return;
+    applyCamera(map, geom, viewMode, selectedId, traceOpen, 480);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraResetNonce]);
 
   useEffect(() => {
     const map = mapRef.current;

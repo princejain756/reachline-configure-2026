@@ -128,6 +128,7 @@ export function ReachlineConsole() {
   const activeRunIdRef = useRef<string | null>(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"3d" | "2d">("3d");
+  const [cameraResetNonce, setCameraResetNonce] = useState(0);
   const [hoveredKm, setHoveredKm] = useState<number | null>(null);
   const [simPaused, setSimPaused] = useState(false);
   const [clockSeconds, setClockSeconds] = useState(CORRIDOR_META.baseClockSeconds);
@@ -503,6 +504,9 @@ export function ReachlineConsole() {
   }, [activeVehiclesMap]);
 
   const handleSelectVehicle = (id: VehicleId) => {
+    if (id === selectedId) {
+      setCameraResetNonce((n) => n + 1);
+    }
     setSelectedId(id);
     setHoveredKm(null);
     if (id === "4088") {
@@ -510,6 +514,11 @@ export function ReachlineConsole() {
     } else if (id === "4109") {
       setTraceOpen(false);
     }
+  };
+
+  const handleSetViewMode = (mode: "3d" | "2d") => {
+    setViewMode(mode);
+    setCameraResetNonce((n) => n + 1);
   };
 
   const handleSelectOption4109 = (opt: Option4109Id) => {
@@ -633,6 +642,7 @@ export function ReachlineConsole() {
         hoveredKm={hoveredKm}
         traceOpen={traceOpen}
         viewMode={viewMode}
+        cameraResetNonce={cameraResetNonce}
         breachCorridorKm={breachCorridorKm}
         breachRelKm={breachRelKm}
       />
@@ -713,7 +723,7 @@ export function ReachlineConsole() {
         traceOpen={traceOpen}
         onToggleTrace={() => setTraceOpen((o) => !o)}
         viewMode={viewMode}
-        onSetViewMode={setViewMode}
+        onSetViewMode={handleSetViewMode}
         simPaused={simPaused}
         onTogglePause={() => setSimPaused((p) => !p)}
         onRewind10s={handleRewind10s}
