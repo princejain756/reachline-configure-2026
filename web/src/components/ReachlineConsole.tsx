@@ -214,8 +214,12 @@ export function ReachlineConsole() {
         return;
       }
     }
-    const pendingKey = pendingKeyRef.current;
-    if (pendingKey && rec.idempotency_key && rec.idempotency_key === pendingKey) {
+    const logical = logicalKeyRef.current;
+    const recRun = rec.run_id || activeRunIdRef.current || "live";
+    const trackedKey =
+      pendingKeyRef.current ??
+      (logical && logical.runId === recRun ? logical.key : null);
+    if (trackedKey && rec.idempotency_key && rec.idempotency_key === trackedKey) {
       clearPendingTimer();
       pendingKeyRef.current = null;
       pendingBaselineRef.current = null;
@@ -223,7 +227,7 @@ export function ReachlineConsole() {
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       if (rec.status === "dispatched" || rec.status === "deduplicated") {
-        acceptedReceiptRunRef.current = rec.run_id || activeRunIdRef.current || "live";
+        acceptedReceiptRunRef.current = recRun;
         setAdvisorySent4109(true);
         setDispatchError4109(null);
         if (cmdStartPerfRef.current !== null) {
@@ -349,6 +353,16 @@ export function ReachlineConsole() {
       if (v4109) {
         const hasWo = Boolean(v4109.approved_work_order_id);
         const runKey = v4109.run_id || activeRunIdRef.current || "live";
+        if (hasWo) {
+          clearPendingTimer();
+          pendingKeyRef.current = null;
+          pendingBaselineRef.current = null;
+          logicalKeyRef.current = null;
+          advisoryPendingRef.current = false;
+          acceptedReceiptRunRef.current = runKey;
+          setAdvisoryPending4109(false);
+          setDispatchError4109(null);
+        }
         const acceptedForRun =
           acceptedReceiptRunRef.current !== null &&
           acceptedReceiptRunRef.current === runKey;
@@ -441,6 +455,16 @@ export function ReachlineConsole() {
           if (v.vehicle_id === "4109") {
             const hasWo = Boolean(v.approved_work_order_id);
             const runKey = v.run_id || activeRunIdRef.current || "live";
+            if (hasWo) {
+              clearPendingTimer();
+              pendingKeyRef.current = null;
+              pendingBaselineRef.current = null;
+              logicalKeyRef.current = null;
+              advisoryPendingRef.current = false;
+              acceptedReceiptRunRef.current = runKey;
+              setAdvisoryPending4109(false);
+              setDispatchError4109(null);
+            }
             const acceptedForRun =
               acceptedReceiptRunRef.current !== null &&
               acceptedReceiptRunRef.current === runKey;
@@ -681,7 +705,16 @@ export function ReachlineConsole() {
   const handleSelectOption4109 = (opt: Option4109Id) => {
     setSelectedOption4109(opt);
     setUserPinnedOption(true);
-    setDispatchError4109(null);
+    const runId = adv4109?.run_id || activeRunIdRef.current || "live";
+    const unresolved = logicalKeyRef.current;
+    if (unresolved && unresolved.runId === runId && unresolved.optionId !== opt) {
+      const lockedLabel = unresolved.optionId === "layby1" ? "Ghat Turnout" : "Downshift Gear 2";
+      setDispatchError4109(
+        `Unresolved ${lockedLabel} dispatch in this run. Retry ${lockedLabel} or wait for ledger confirmation / scenario reset.`
+      );
+    } else {
+      setDispatchError4109(null);
+    }
   };
 
   const handleSendAdvisory4109 = () => {
@@ -691,6 +724,18 @@ export function ReachlineConsole() {
     if (adv4109?.status_kind !== "critical" || !optObj?.eligible) return;
     const runId = adv4109?.run_id || undefined;
     const logicalRunId = runId || "live";
+    const existingLogical = logicalKeyRef.current;
+    if (
+      existingLogical &&
+      existingLogical.runId === logicalRunId &&
+      existingLogical.optionId !== selectedOption4109
+    ) {
+      const lockedLabel = existingLogical.optionId === "layby1" ? "Ghat Turnout" : "Downshift Gear 2";
+      setDispatchError4109(
+        `Cannot switch maneuver while ${lockedLabel} dispatch is unresolved in this run. Retry ${lockedLabel} or wait for ledger confirmation / scenario reset.`
+      );
+      return;
+    }
     const reqSeq = ++requestSeqRef.current;
     const prevRec = latestAcceptedReceiptRef.current["4109"];
     if (prevRec && (!prevRec.run_id || prevRec.run_id === logicalRunId)) {
@@ -702,11 +747,8 @@ export function ReachlineConsole() {
     } else {
       pendingBaselineRef.current = null;
     }
-    const existingLogical = logicalKeyRef.current;
     const key =
-      existingLogical &&
-      existingLogical.runId === logicalRunId &&
-      existingLogical.optionId === selectedOption4109
+      existingLogical && existingLogical.runId === logicalRunId
         ? existingLogical.key
         : `4109:${logicalRunId}:${selectedOption4109}:${Date.now().toString(36)}`;
     logicalKeyRef.current = { runId: logicalRunId, optionId: selectedOption4109, key };
@@ -776,20 +818,6 @@ export function ReachlineConsole() {
 
   const handleResetScenario = () => {
     if (bridgeUrl && live.connected) {
-      clearPendingTimer();
-      requestSeqRef.current += 1;
-      pendingKeyRef.current = null;
-      pendingBaselineRef.current = null;
-      logicalKeyRef.current = null;
-      cmdStartPerfRef.current = null;
-      advisoryPendingRef.current = false;
-      acceptedReceiptRunRef.current = null;
-      lastApprovedWoRef.current = null;
-      setAdvisoryPending4109(false);
-      setAdvisorySent4109(false);
-      setDispatchError4109(null);
-      setClientCmdRttMs(null);
-      setUserPinnedOption(false);
       postBridgeCommand(bridgeUrl, { type: "reset_scenario", vehicle_id: "4109" }).catch((err) => {
         setDispatchError4109(`Reset failed: ${err instanceof Error ? err.message : "network error"}`);
       });
