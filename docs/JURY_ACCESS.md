@@ -20,11 +20,11 @@ All commands and read-only console steps in Section 1 will not alter shared sand
 
 2. **Inspect live per-vehicle advisories, raw J1939 bytes, and forecast branch eligibility (null-safe read-only GET)**:
    ```bash
-   curl -s https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/state | jq '.vehicles | {
-     v4109: (."4109" | {coolant_c, status_kind, headline, maneuver_phase, recommended: .forecast.recommended_option_id, options: ((.forecast.options // []) | map({id, eligible, peak: .whole_maneuver_peak_c, reason: .ineligible_reason}))}),
-     v4088: (."4088" | {spn110_masked, stale_seconds, advisory_locked, oil_c, dm1_confirmed: .signal_quality.dm1_confirmed, bytes_hex: .j1939.bytes_hex}),
-     v4012: (."4012" | {coolant_c, speed_kmh, advisory_suppressed}),
-     receipt_keys: (.latest_receipts | keys)
+   curl -s https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/state | jq '{
+     v4109: (.vehicles."4109" | {coolant_c, status_kind, headline, maneuver_phase, recommended: .forecast.recommended_option_id, options: ((.forecast.options // []) | map({id, eligible, peak: .whole_maneuver_peak_c, reason: .ineligible_reason}))}),
+     v4088: (.vehicles."4088" | {spn110_masked, stale_seconds, advisory_locked, oil_c, dm1_confirmed: .signal_quality.dm1_confirmed, bytes_hex: .j1939.bytes_hex}),
+     v4012: (.vehicles."4012" | {coolant_c, speed_kmh, advisory_suppressed}),
+     receipt_keys: ((.latest_receipts // {}) | keys)
    }'
    ```
 

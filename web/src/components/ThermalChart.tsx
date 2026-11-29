@@ -70,6 +70,7 @@ export function ThermalChart({
         oilC={oilC4088}
         lastValidCoolantC={coolantC4088}
         samples={liveHistorySamples}
+        hasStreamData={hasStreamData}
         recordedActive={recordedActive}
       />
     );
@@ -78,6 +79,7 @@ export function ThermalChart({
     <SoakChart4012
       coolantC={coolantC4012}
       samples={liveHistorySamples}
+      hasStreamData={hasStreamData}
       recordedActive={recordedActive}
     />
   );
@@ -162,7 +164,10 @@ function ForecastChart4109({
   const breachEnd = currentPts[currentPts.length - 1];
   const hasBreach = activeForecast.breachKm !== null && activeForecast.breachEtaSec !== null;
   const gear3End = gearPts.length > 0 ? gearPts[gearPts.length - 1] : null;
-  const gear2Peak = gearPts.length > 0 ? gearPts.reduce((m, p) => Math.max(m, p.tempC), gearPts[0].tempC) : null;
+  const gearOptMeta = liveForecast?.options?.find((o) => o.id === "gear3");
+  const gear2Peak =
+    gearOptMeta?.whole_maneuver_peak_c ??
+    (gearPts.length > 0 ? gearPts.reduce((m, p) => Math.max(m, p.tempC), gearPts[0].tempC) : null);
   const yLimit110 = yOf(110);
   const breachLabelLeft = breachEnd.km > maxKm * 0.55;
   const breachNearStart = breachEnd.km < maxKm * 0.18;
@@ -565,6 +570,7 @@ function HistoryChart4088({
   oilC,
   lastValidCoolantC,
   samples,
+  hasStreamData = false,
   recordedActive = false,
 }: {
   reconnected: boolean;
@@ -572,8 +578,18 @@ function HistoryChart4088({
   oilC: number | null;
   lastValidCoolantC: number | null;
   samples?: LiveHistorySample[] | null;
+  hasStreamData?: boolean;
   recordedActive?: boolean;
 }) {
+  const hasLiveSamples = Array.isArray(samples) && samples.length >= 2;
+  if (hasStreamData && !hasLiveSamples) {
+    return (
+      <div className="w-full h-[152px] rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center px-4 text-center text-[11px] text-[#475569]">
+        Awaiting KA-19-AC-4088 telemetry window
+      </div>
+    );
+  }
+
   const W = 338;
   const H = 152;
   const padL = 34;
@@ -588,7 +604,6 @@ function HistoryChart4088({
   const yOf = (t: number) => plotT + ((maxT - Math.min(maxT, Math.max(minT, t))) / (maxT - minT)) * plotH;
 
   // Use LIVE history_samples from Condense C3 whenever present (no fabricated static series!)
-  const hasLiveSamples = Array.isArray(samples) && samples.length >= 2;
   const ordered = hasLiveSamples ? [...samples].sort((a, b) => a.t_ms - b.t_ms) : [];
   const tEnd = hasLiveSamples ? ordered[ordered.length - 1].t_ms : 0;
   const tStart = hasLiveSamples ? Math.min(ordered[0].t_ms, tEnd - 60_000) : 0;
@@ -773,12 +788,24 @@ function HistoryChart4088({
 function SoakChart4012({
   coolantC,
   samples,
+  hasStreamData = false,
   recordedActive = false,
 }: {
   coolantC: number | null;
   samples?: LiveHistorySample[] | null;
+  hasStreamData?: boolean;
   recordedActive?: boolean;
 }) {
+  const hasLive = Array.isArray(samples) && samples.length >= 2;
+  const ordered = hasLive ? [...samples].sort((a, b) => a.t_ms - b.t_ms).filter((s) => s.coolant_c !== null) : [];
+  if (hasStreamData && ordered.length < 2) {
+    return (
+      <div className="w-full h-[118px] rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center px-4 text-center text-[11px] text-[#475569]">
+        Awaiting KA-19-AC-4012 telemetry window
+      </div>
+    );
+  }
+
   const W = 338;
   const H = 118;
   const padL = 34;
@@ -790,8 +817,6 @@ function SoakChart4012({
 
   const safeCoolant = coolantC ?? 105;
   const yOf = (t: number) => padT + ((108 - Math.min(108, Math.max(96, t))) / 12) * plotH;
-  const hasLive = Array.isArray(samples) && samples.length >= 2;
-  const ordered = hasLive ? [...samples].sort((a, b) => a.t_ms - b.t_ms).filter((s) => s.coolant_c !== null) : [];
   const tEnd = ordered.length >= 2 ? ordered[ordered.length - 1].t_ms : 0;
   const tStart = ordered.length >= 2 ? Math.min(ordered[0].t_ms, tEnd - 60_000) : 0;
   const spanMs = Math.max(1000, tEnd - tStart);

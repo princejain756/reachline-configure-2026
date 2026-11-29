@@ -114,7 +114,7 @@ export function DecisionCard({
 
   const turnoutPassed = Boolean(forecast?.turnoutPassed);
   const turnoutDistKm = forecast?.turnoutDistKm ?? Math.max(0, 2.05 - vehicle.corridorKm);
-  const hasBreach = forecast ? forecast.breachEtaSec !== null : true;
+  const hasBreach = forecast ? forecast.breachEtaSec !== null : !hasStreamData;
 
   const liveOilC = hasStreamData
     ? liveAdvisory
@@ -232,7 +232,9 @@ export function DecisionCard({
                   ? "Passed"
                   : forecast
                     ? formatDuration(forecast.turnoutEtaSec)
-                    : "2m 24s"}
+                    : hasStreamData
+                      ? "N/A"
+                      : "2m 24s"}
               </div>
             </div>
             <div className="px-2.5">
@@ -248,7 +250,9 @@ export function DecisionCard({
                   ? hasBreach
                     ? formatDuration(forecast.breachEtaSec)
                     : "No breach"
-                  : "2m 35s"}
+                  : hasStreamData
+                    ? "N/A"
+                    : "2m 35s"}
               </div>
             </div>
           </div>
@@ -282,13 +286,21 @@ export function DecisionCard({
 
           {/* Two Authoritative Tradeoff Options (explicit eligibility from Condense C3 ODE!) */}
           {(() => {
-            const peakA = liveOptA ? liveOptA.whole_maneuver_peak_c.toFixed(1) : "109.6";
+            const peakA = liveOptA
+              ? liveOptA.whole_maneuver_peak_c.toFixed(1)
+              : hasStreamData
+                ? null
+                : "109.6";
             const totalMinA = liveOptA?.total_min;
-            const peakB = liveOptB ? liveOptB.whole_maneuver_peak_c.toFixed(1) : "105.2";
-            const totalMinB = liveOptB?.total_min ?? 16;
+            const peakB = liveOptB
+              ? liveOptB.whole_maneuver_peak_c.toFixed(1)
+              : hasStreamData
+                ? null
+                : "105.2";
+            const totalMinB = liveOptB?.total_min ?? (hasStreamData ? null : 16);
             const targetRpmB = liveOptB?.target_rpm ?? 1526;
             const fanDeltaB = liveOptB?.fan_delta_pct ?? 10;
-            const marginB = Math.max(0, 110 - Number(peakB)).toFixed(1);
+            const marginB = peakB !== null ? Math.max(0, 110 - Number(peakB)).toFixed(1) : "0.0";
 
             return (
               <div className="mt-1.5 md:mt-2.5 space-y-1 md:space-y-1.5">
@@ -324,14 +336,15 @@ export function DecisionCard({
                     <span className="leading-snug">
                       {optAEligible
                         ? "Approach + fast-idle (1,150 rpm -> 90 °C) + resume"
-                        : liveOptA?.ineligible_reason || "Exceeds 110 °C limit before turnout"}
+                        : liveOptA?.ineligible_reason ||
+                          (hasStreamData ? "Forecast inactive" : "Exceeds 110 °C limit before turnout")}
                     </span>
                     <span
                       className={`font-mono-tech text-[10.5px] font-semibold shrink-0 ${
                         optAEligible ? "text-[#0F766E]" : "text-[#B91C1C]"
                       }`}
                     >
-                      {turnoutPassed ? "Passed" : `${peakA} °C peak`}
+                      {turnoutPassed ? "Passed" : peakA !== null ? `${peakA} °C peak` : "N/A"}
                     </span>
                   </div>
                 </button>
@@ -355,7 +368,7 @@ export function DecisionCard({
                       Downshift Gear 2 ({targetRpmB.toLocaleString("en-US")} rpm · ≤11 km/h)
                     </span>
                     <span className="font-mono-tech text-[11px] font-semibold text-[#334155] shrink-0">
-                      {optBEligible ? `${totalMinB}m total` : "Ineligible"}
+                      {optBEligible && totalMinB != null ? `${totalMinB}m total` : "Ineligible"}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-start justify-between gap-2 text-[10.5px]">
@@ -364,10 +377,11 @@ export function DecisionCard({
                         ? liveAdvisory?.maneuver_phase === "climbing_gear2" && fanDeltaB === 0
                           ? `Active Gear 2 cooling; ${marginB} °C margin`
                           : `SPN 975 fan ${fanDeltaB >= 0 ? "+" : ""}${fanDeltaB}%; ${marginB} °C margin`
-                        : liveOptB?.ineligible_reason || "Exceeds 110 °C limit"}
+                        : liveOptB?.ineligible_reason ||
+                          (hasStreamData ? "Forecast inactive" : "Exceeds 110 °C limit")}
                     </span>
                     <span className="font-mono-tech text-[10.5px] text-[#334155] shrink-0">
-                      {peakB} °C peak
+                      {peakB !== null ? `${peakB} °C peak` : "N/A"}
                     </span>
                   </div>
                 </button>
