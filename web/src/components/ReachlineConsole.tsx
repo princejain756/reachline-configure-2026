@@ -50,6 +50,7 @@ function parseRecordedCapture(ndjson: string): RecordedTickFrame[] {
     ledger: null,
   };
   let dlqTotal = 0;
+  let lastLedgerTsMs = 0;
 
   for (const line of lines) {
     try {
@@ -81,6 +82,7 @@ function parseRecordedCapture(ndjson: string): RecordedTickFrame[] {
               dlqTotal,
               offsets: { ...curOffsets },
             });
+            lastLedgerTsMs = 0;
           }
         }
       } else if (topic.includes("dlq") || payload.schema_version === "reachline.dlq.v2") {
@@ -89,24 +91,43 @@ function parseRecordedCapture(ndjson: string): RecordedTickFrame[] {
       } else if (topic.includes("dispatch_ledger") || payload.schema_version === "reachline.ledger.v2") {
         const vid = payload.vehicle_id as VehicleId;
         if (vid === "4109" || vid === "4088" || vid === "4012") {
-          curReceipts[vid] = {
+          const prevRec = curReceipts[vid];
+          const incomingReceipt: LiveReceipt = {
             ...payload,
             ledger_partition: rec.partition,
             ledger_offset: rec.offset,
           };
-          curOffsets.ledger = { p: rec.partition ?? 0, o: rec.offset ?? null };
-          if (frames.length > 0) {
-            frames[frames.length - 1] = {
-              ...frames[frames.length - 1],
-              receipts: { ...curReceipts },
-              offsets: { ...curOffsets },
-            };
+          // Preserve original dispatched latency/status when a subsequent deduplicated receipt has the same work_order_id
+          if (
+            !(
+              prevRec &&
+              prevRec.status === "dispatched" &&
+              incomingReceipt.status === "deduplicated" &&
+              prevRec.work_order_id &&
+              prevRec.work_order_id === incomingReceipt.work_order_id
+            )
+          ) {
+            curReceipts[vid] = incomingReceipt;
           }
+          curOffsets.ledger = { p: rec.partition ?? 0, o: rec.offset ?? null };
+          lastLedgerTsMs = Number(
+            payload.t_ledger_ms || payload.t_click_ms || payload.event_time_ms || lastLedgerTsMs
+          );
         }
       }
     } catch {
       // ignore malformed line
     }
+  }
+  if (lastLedgerTsMs > 0 && frames.length > 0) {
+    const tail = frames[frames.length - 1];
+    frames.push({
+      ...tail,
+      tsMs: Math.max(tail.tsMs, lastLedgerTsMs),
+      receipts: { ...curReceipts },
+      offsets: { ...curOffsets },
+      dlqTotal,
+    });
   }
   return frames;
 }
@@ -126,6 +147,8 @@ export function ReachlineConsole() {
   const advisoryPendingRef = useRef(false);
   const pendingTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
+  const latestVehicleTsRef = useRef<Partial<Record<VehicleId, { runId?: string; ts: number }>>>({});
+  const lastApprovedWoRef = useRef<string | null>(null);
   const [traceOpen, setTraceOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"3d" | "2d">("3d");
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
@@ -133,6 +156,7 @@ export function ReachlineConsole() {
   const [simPaused, setSimPaused] = useState(false);
   const [clockSeconds, setClockSeconds] = useState(CORRIDOR_META.baseClockSeconds);
   const [recordedFrames, setRecordedFrames] = useState<RecordedTickFrame[]>([]);
+  const [captureLoadError, setCaptureLoadError] = useState<string | null>(null);
   const [replayIdx, setReplayIdx] = useState(0);
 
   const [live, setLive] = useState<LiveBridgeState>({
@@ -179,13 +203,22 @@ export function ReachlineConsole() {
   // Load real recorded Condense capture for offline / disconnected read-only playback
   useEffect(() => {
     fetch("/captures/condense_run_capture.ndjson")
-      .then((res) => (res.ok ? res.text() : ""))
-      .then((txt) => {
-        if (!txt) return;
-        const parsed = parseRecordedCapture(txt);
-        if (parsed.length > 0) setRecordedFrames(parsed);
+      .then((res) => {
+        if (!res.ok) throw new Error(`Capture HTTP ${res.status}`);
+        return res.text();
       })
-      .catch(() => {});
+      .then((txt) => {
+        const parsed = parseRecordedCapture(txt);
+        if (parsed.length > 0) {
+          setRecordedFrames(parsed);
+          setCaptureLoadError(null);
+        } else {
+          setCaptureLoadError("Capture file empty");
+        }
+      })
+      .catch((err) => {
+        setCaptureLoadError(err instanceof Error ? err.message : "Capture unavailable");
+      });
   }, []);
 
   // Live SSE subscription + automatic /api/state polling reconciliation
@@ -197,51 +230,60 @@ export function ReachlineConsole() {
     let reconnectTimer: number | null = null;
     let lastEventAt = 0;
 
+    const isFreshVehicle = (vid: VehicleId, incoming: LiveVehicleAdvisory) => {
+      const meta = latestVehicleTsRef.current[vid];
+      if (!meta) return true;
+      if (meta.runId && incoming.run_id && meta.runId !== incoming.run_id) return true;
+      return (incoming.event_time_ms ?? 0) >= meta.ts;
+    };
+
     const applySnapshot = (data: {
       metrics?: LiveBridgeState["metrics"];
       vehicles?: LiveBridgeState["vehicles"];
       latest_receipts?: LiveBridgeState["receipts"];
     }) => {
       lastEventAt = Date.now();
-      const v4109 = data.vehicles?.["4109"];
-      if (v4109?.run_id && activeRunIdRef.current && v4109.run_id !== activeRunIdRef.current) {
+      const raw4109 = data.vehicles?.["4109"];
+      const v4109Fresh = raw4109 ? isFreshVehicle("4109", raw4109) : false;
+      if (raw4109 && v4109Fresh && raw4109.run_id && activeRunIdRef.current && raw4109.run_id !== activeRunIdRef.current) {
         // Fresh scenario run started -> clear stale pending/sent/error UI state cleanly
         clearPendingTimer();
         pendingKeyRef.current = null;
+        cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
+        lastApprovedWoRef.current = null;
         setAdvisoryPending4109(false);
         setDispatchError4109(null);
+        setClientCmdRttMs(null);
         setUserPinnedOption(false);
       }
-      if (v4109?.run_id) activeRunIdRef.current = v4109.run_id;
+      if (raw4109 && v4109Fresh && raw4109.run_id) activeRunIdRef.current = raw4109.run_id;
 
-      setLive((prev) => {
-        // Prevent slower HTTP /api/state polls from overwriting newer SSE advisories
-        const mergedVehicles: LiveBridgeState["vehicles"] = { ...prev.vehicles };
-        for (const [k, incoming] of Object.entries(data.vehicles || {})) {
-          if (!incoming) continue;
-          const vid = k as VehicleId;
-          const existing = prev.vehicles[vid];
-          if (
-            !existing ||
-            existing.run_id !== incoming.run_id ||
-            (incoming.event_time_ms ?? 0) >= (existing.event_time_ms ?? 0)
-          ) {
-            mergedVehicles[vid] = incoming;
-          }
+      const freshVehicles: LiveBridgeState["vehicles"] = {};
+      for (const [k, incoming] of Object.entries(data.vehicles || {})) {
+        if (!incoming) continue;
+        const vid = k as VehicleId;
+        if (isFreshVehicle(vid, incoming)) {
+          freshVehicles[vid] = incoming;
+          latestVehicleTsRef.current[vid] = {
+            runId: incoming.run_id,
+            ts: incoming.event_time_ms ?? 0,
+          };
         }
-        return {
-          mode: "live",
-          connected: Boolean(data.metrics?.connected),
-          bridgeUrl,
-          metrics: data.metrics || null,
-          vehicles: mergedVehicles,
-          receipts: data.latest_receipts || prev.receipts || {},
-        };
-      });
-      if (data.vehicles?.["4088"]) {
-        setTruck4088Reconnected(!data.vehicles["4088"].spn110_masked);
       }
+
+      setLive((prev) => ({
+        mode: "live",
+        connected: Boolean(data.metrics?.connected),
+        bridgeUrl,
+        metrics: data.metrics || null,
+        vehicles: { ...prev.vehicles, ...freshVehicles },
+        receipts: data.latest_receipts || prev.receipts || {},
+      }));
+      if (freshVehicles["4088"]) {
+        setTruck4088Reconnected(!freshVehicles["4088"].spn110_masked);
+      }
+      const v4109 = freshVehicles["4109"];
       if (v4109) {
         const hasWo = Boolean(v4109.approved_work_order_id);
         setAdvisorySent4109(hasWo);
@@ -250,19 +292,25 @@ export function ReachlineConsole() {
           pendingKeyRef.current = null;
           advisoryPendingRef.current = false;
           setAdvisoryPending4109(false);
+          if (cmdStartPerfRef.current !== null) {
+            setClientCmdRttMs(Math.round(performance.now() - cmdStartPerfRef.current));
+            cmdStartPerfRef.current = null;
+          }
         }
       }
       reconcileReceipt(data.latest_receipts?.["4109"]);
 
-      const ts = v4109?.event_time_ms ?? Date.now();
-      const d = new Date(ts);
-      setClockSeconds(
-        (d.getUTCHours() * 3600 +
-          d.getUTCMinutes() * 60 +
-          d.getUTCSeconds() +
-          19800) %
-          86400
-      );
+      if (v4109) {
+        const ts = v4109.event_time_ms ?? Date.now();
+        const d = new Date(ts);
+        setClockSeconds(
+          (d.getUTCHours() * 3600 +
+            d.getUTCMinutes() * 60 +
+            d.getUTCSeconds() +
+            19800) %
+            86400
+        );
+      }
     };
 
     const fetchStateOnce = async () => {
@@ -302,12 +350,20 @@ export function ReachlineConsole() {
           const v = data.vehicle as LiveVehicleAdvisory;
           if (!v?.vehicle_id) return;
           lastEventAt = Date.now();
+          if (!isFreshVehicle(v.vehicle_id, v)) return;
+          latestVehicleTsRef.current[v.vehicle_id] = {
+            runId: v.run_id,
+            ts: v.event_time_ms ?? 0,
+          };
           if (v.vehicle_id === "4109" && v.run_id && activeRunIdRef.current && v.run_id !== activeRunIdRef.current) {
             clearPendingTimer();
             pendingKeyRef.current = null;
+            cmdStartPerfRef.current = null;
             advisoryPendingRef.current = false;
+            lastApprovedWoRef.current = null;
             setAdvisoryPending4109(false);
             setDispatchError4109(null);
+            setClientCmdRttMs(null);
             setUserPinnedOption(false);
           }
           if (v.vehicle_id === "4109" && v.run_id) activeRunIdRef.current = v.run_id;
@@ -325,11 +381,15 @@ export function ReachlineConsole() {
           if (v.vehicle_id === "4109") {
             const hasWo = Boolean(v.approved_work_order_id);
             setAdvisorySent4109(hasWo);
-            if (hasWo) {
+            if (hasWo && advisoryPendingRef.current) {
               clearPendingTimer();
               pendingKeyRef.current = null;
               advisoryPendingRef.current = false;
               setAdvisoryPending4109(false);
+              if (cmdStartPerfRef.current !== null) {
+                setClientCmdRttMs(Math.round(performance.now() - cmdStartPerfRef.current));
+                cmdStartPerfRef.current = null;
+              }
             }
           }
           const d = new Date(v.event_time_ms ?? Date.now());
@@ -435,7 +495,18 @@ export function ReachlineConsole() {
     const v4088 = currentRecordedFrame.vehicles["4088"];
     if (v4088) setTruck4088Reconnected(!v4088.spn110_masked);
     const v4109 = currentRecordedFrame.vehicles["4109"];
-    if (v4109) setAdvisorySent4109(Boolean(v4109.approved_work_order_id));
+    const rawRec4109 = currentRecordedFrame.receipts["4109"];
+    const matchingRec4109 =
+      rawRec4109 &&
+      (!v4109?.run_id || !rawRec4109.run_id || rawRec4109.run_id === v4109.run_id)
+        ? rawRec4109
+        : null;
+    if (v4109 || matchingRec4109) {
+      const recDispatched =
+        matchingRec4109?.status === "dispatched" ||
+        matchingRec4109?.status === "deduplicated";
+      setAdvisorySent4109(Boolean(v4109?.approved_work_order_id || recDispatched));
+    }
   }, [currentRecordedFrame]);
 
   const activeVehiclesMap = live.connected
@@ -468,14 +539,45 @@ export function ReachlineConsole() {
         }
       : null;
 
-  // Automatically track C3's recommended eligible option unless user explicitly clicked another option
   const adv4109 = activeVehiclesMap["4109"] ?? null;
+  const rawReceipt4109Effect = activeReceiptsMap["4109"] ?? null;
+  const matchedReceipt4109 =
+    rawReceipt4109Effect &&
+    (!adv4109?.run_id || !rawReceipt4109Effect.run_id || rawReceipt4109Effect.run_id === adv4109.run_id)
+      ? rawReceipt4109Effect
+      : null;
+
+  // Track approved option cleanly when a work order is active; otherwise track C3's recommended option unless user clicked one
   useEffect(() => {
-    const recOpt = adv4109?.forecast?.recommended_option_id;
-    if (!userPinnedOption && (recOpt === "layby1" || recOpt === "gear3")) {
-      setSelectedOption4109(recOpt);
+    const approvedWo = adv4109?.approved_work_order_id ?? matchedReceipt4109?.work_order_id ?? null;
+    const rawOpt = adv4109?.approved_option ?? matchedReceipt4109?.option_id ?? null;
+    const approvedOpt = rawOpt === "layby1" || rawOpt === "gear3" ? rawOpt : null;
+
+    if (approvedWo && approvedWo !== lastApprovedWoRef.current) {
+      lastApprovedWoRef.current = approvedWo;
+      if (approvedOpt) {
+        setSelectedOption4109(approvedOpt);
+        setUserPinnedOption(false);
+        return;
+      }
+    } else if (!approvedWo) {
+      lastApprovedWoRef.current = null;
     }
-  }, [adv4109?.forecast?.recommended_option_id, userPinnedOption]);
+
+    if (!userPinnedOption) {
+      const targetOpt = approvedWo && approvedOpt ? approvedOpt : adv4109?.forecast?.recommended_option_id;
+      if (targetOpt === "layby1" || targetOpt === "gear3") {
+        setSelectedOption4109(targetOpt);
+      }
+    }
+  }, [
+    adv4109?.approved_work_order_id,
+    adv4109?.approved_option,
+    matchedReceipt4109?.work_order_id,
+    matchedReceipt4109?.option_id,
+    adv4109?.forecast?.recommended_option_id,
+    userPinnedOption,
+  ]);
 
   const mergedVehicles = useMemo(() => {
     const out: Record<VehicleId, VehiclePreviewState> = {
@@ -542,6 +644,7 @@ export function ReachlineConsole() {
     pendingTimeoutRef.current = window.setTimeout(() => {
       if (pendingKeyRef.current === key) {
         pendingKeyRef.current = null;
+        cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
         setAdvisoryPending4109(false);
         setDispatchError4109("Timeout (8s) awaiting matching Condense ledger receipt");
@@ -555,8 +658,10 @@ export function ReachlineConsole() {
       run_id: runId,
       idempotency_key: key,
     }).catch((err) => {
+      if (pendingKeyRef.current !== key) return;
       clearPendingTimer();
       pendingKeyRef.current = null;
+      cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       setDispatchError4109(`Command failed: ${err instanceof Error ? err.message : "network error"}`);
@@ -595,10 +700,13 @@ export function ReachlineConsole() {
     if (bridgeUrl && live.connected) {
       clearPendingTimer();
       pendingKeyRef.current = null;
+      cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
+      lastApprovedWoRef.current = null;
       setAdvisoryPending4109(false);
       setAdvisorySent4109(false);
       setDispatchError4109(null);
+      setClientCmdRttMs(null);
       setUserPinnedOption(false);
       postBridgeCommand(bridgeUrl, { type: "reset_scenario", vehicle_id: "4109" }).catch(() => {});
     }
@@ -648,7 +756,7 @@ export function ReachlineConsole() {
       />
 
       {/* Quiet floating top-right corridor identity chip */}
-      <div className="pointer-events-none absolute top-5 right-5 z-20 h-[34px] rounded-full bg-[#FFFFFF]/92 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-chip px-3.5 inline-flex items-center gap-3 select-none">
+      <div className="pointer-events-none absolute top-3 left-3 right-3 lg:top-5 lg:left-auto lg:right-5 z-20 h-[34px] rounded-full bg-[#FFFFFF]/92 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-chip px-3 lg:px-3.5 flex lg:inline-flex items-center justify-between lg:justify-start gap-2 lg:gap-3 select-none">
         <div className="inline-flex items-center gap-2">
           <span className="h-[19px] w-[19px] rounded-[5px] bg-[#0F172A] text-[#FFFFFF] inline-flex items-center justify-center text-[10.5px] font-bold">
             R
@@ -657,14 +765,14 @@ export function ReachlineConsole() {
             REACHLINE
           </span>
         </div>
-        <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
-        <span className="text-[11.5px] font-medium text-[#1E293B]">
+        <span className="hidden sm:inline-block h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
+        <span className="hidden sm:inline text-[11.5px] font-medium text-[#1E293B]">
           NH-75 Shiradi Ghat
         </span>
-        <span className="font-mono-tech text-[11px] text-[#475569]">
+        <span className="hidden md:inline font-mono-tech text-[11px] text-[#475569]">
           542 → 744 m
         </span>
-        <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
+        <span className="hidden sm:inline-block h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
         <span className="inline-flex items-center gap-1.5 text-[11px] text-[#334155] tabular-nums">
           <span
             className={`h-[7px] w-[7px] rounded-full ${
@@ -733,6 +841,7 @@ export function ReachlineConsole() {
         onResetScenario={live.connected ? handleResetScenario : undefined}
         liveConnected={live.connected}
         recordedActive={recordedActive}
+        captureLoadError={captureLoadError}
         replayProgressLabel={
           recordedActive ? `${replayIdx + 1}/${recordedFrames.length}` : null
         }

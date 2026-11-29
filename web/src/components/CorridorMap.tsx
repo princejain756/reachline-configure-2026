@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import mlcontour from "maplibre-contour";
 import * as THREE from "three";
@@ -42,6 +42,8 @@ interface ProjectedPin {
   fallbackElevM: number;
   extraElevM: number;
   el: HTMLDivElement;
+  lastHtml: string;
+  onClick?: () => void;
 }
 
 interface TruckPose {
@@ -111,10 +113,18 @@ export function CorridorMap({
   const pinsRef = useRef<ProjectedPin[]>([]);
   const hoverPinRef = useRef<ProjectedPin | null>(null);
   const mapReadyRef = useRef(false);
+  const [mapError, setMapError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
+  const selectedOptionRef = useRef(selectedOption4109);
+  selectedOptionRef.current = selectedOption4109;
+  const truck4088ReconnectedRef = useRef(truck4088Reconnected);
+  truck4088ReconnectedRef.current = truck4088Reconnected;
+  const vehiclesRef = useRef(vehicles);
+  vehiclesRef.current = vehicles;
   const traceOpenRef = useRef(traceOpen);
   traceOpenRef.current = traceOpen;
   const onSelectRef = useRef(onSelectVehicle);
@@ -183,20 +193,24 @@ export function CorridorMap({
     duration: number
   ) => {
     if (mode === "3d") {
+      const cw = map.getCanvas().clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280);
+      const isMobileView = cw < 768;
       // Shifted slightly east so 4012 Bay 1 never slips under the left floating card!
       const target =
         selId === "4088"
           ? {
               center: [75.6938, 12.8512] as [number, number],
-              zoom: 14.10,
+              zoom: isMobileView ? 13.45 : 14.10,
               pitch: 54,
               bearing: -34,
+              padding: isMobileView ? { top: 48, bottom: 560, left: 16, right: 54 } : { top: 0, bottom: 0, left: 0, right: 0 },
             }
           : {
               center: [75.6922, 12.8520] as [number, number],
-              zoom: 14.18,
+              zoom: isMobileView ? 13.45 : 14.18,
               pitch: 55,
               bearing: -34,
+              padding: isMobileView ? { top: 48, bottom: 560, left: 16, right: 54 } : { top: 0, bottom: 0, left: 0, right: 0 },
             };
 
       if (duration === 0) {
@@ -207,14 +221,49 @@ export function CorridorMap({
     } else {
       const b = new maplibregl.LngLatBounds();
       for (const c of sliceRouteCoords(geom, 0.35, 4.55)) b.extend(c);
+      const canvas = map.getCanvas();
+      const cw = canvas.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280);
+      const ch = canvas.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 720);
+
+      let padTop = 64;
+      let padBottom = isTraceOpen ? Math.min(280, Math.round(ch * 0.38)) : 88;
+      let padLeft = Math.min(416, Math.round(cw * 0.42));
+      let padRight = 88;
+
+      if (cw < 768) {
+        padTop = 58;
+        padBottom = Math.min(Math.round(ch * 0.58), Math.max(240, Math.round(ch * 0.54)));
+        padLeft = 20;
+        padRight = 56;
+      } else if (cw < 1024) {
+        padTop = 58;
+        padBottom = isTraceOpen ? Math.min(320, Math.round(ch * 0.38)) : 96;
+        padLeft = isTraceOpen ? 24 : Math.min(392, Math.round(cw * 0.5));
+        padRight = 56;
+      }
+
+      const maxHPad = Math.max(40, cw - 80);
+      if (padLeft + padRight > maxHPad) {
+        const scaleX = maxHPad / (padLeft + padRight);
+        padLeft = Math.floor(padLeft * scaleX);
+        padRight = Math.floor(padRight * scaleX);
+      }
+
+      const maxVPad = Math.max(40, ch - 80);
+      if (padTop + padBottom > maxVPad) {
+        const scaleY = maxVPad / (padTop + padBottom);
+        padTop = Math.floor(padTop * scaleY);
+        padBottom = Math.floor(padBottom * scaleY);
+      }
+
       map.fitBounds(b, {
         pitch: 0,
         bearing: -38,
         padding: {
-          top: 64,
-          bottom: isTraceOpen ? 280 : 88,
-          left: 416,
-          right: 88,
+          top: padTop,
+          bottom: padBottom,
+          left: padLeft,
+          right: padRight,
         },
         duration,
         maxZoom: 15.2,
@@ -229,9 +278,10 @@ export function CorridorMap({
     opt4109: Option4109Id,
     reconnected4088: boolean
   ) => {
-    const km4109 = vehicles["4109"].corridorKm;
+    const veh = vehiclesRef.current;
+    const km4109 = veh["4109"].corridorKm;
     const kmLayby1 = 2.05;
-    const km4088 = vehicles["4088"].corridorKm;
+    const km4088 = veh["4088"].corridorKm;
     const kmBay2 = 4.45;
 
     const solidSrc = map.getSource("route-solid") as
@@ -286,8 +336,8 @@ export function CorridorMap({
     const overlay = overlayRef.current;
     if (!overlay) return;
 
-    for (const p of pinsRef.current) p.el.remove();
-    pinsRef.current = [];
+    const existingById = new Map(pinsRef.current.map((p) => [p.id, p]));
+    const nextPins: ProjectedPin[] = [];
 
     const addPin = (
       id: string,
@@ -298,6 +348,25 @@ export function CorridorMap({
       html: string,
       onClick?: () => void
     ) => {
+      const existing = existingById.get(id);
+      if (existing) {
+        existing.lon = lon;
+        existing.lat = lat;
+        existing.fallbackElevM = fallbackElevM;
+        existing.extraElevM = extraElevM;
+        existing.onClick = onClick;
+        existing.el.style.pointerEvents = onClick ? "auto" : "none";
+        existing.el.style.cursor = onClick ? "pointer" : "default";
+        existing.el.onclick = onClick ? () => existing.onClick?.() : null;
+        if (existing.lastHtml !== html) {
+          existing.el.innerHTML = html;
+          existing.lastHtml = html;
+        }
+        existingById.delete(id);
+        nextPins.push(existing);
+        return;
+      }
+
       const el = document.createElement("div");
       el.className = "rl-pin-layer";
       el.style.position = "absolute";
@@ -308,19 +377,35 @@ export function CorridorMap({
       el.style.pointerEvents = onClick ? "auto" : "none";
       if (onClick) {
         el.style.cursor = "pointer";
-        el.onclick = onClick;
       }
       el.innerHTML = html;
       overlay.appendChild(el);
-      pinsRef.current.push({ id, lon, lat, fallbackElevM, extraElevM, el });
+      const pinObj: ProjectedPin = {
+        id,
+        lon,
+        lat,
+        fallbackElevM,
+        extraElevM,
+        el,
+        lastHtml: html,
+        onClick,
+      };
+      if (onClick) {
+        el.onclick = () => pinObj.onClick?.();
+      }
+      nextPins.push(pinObj);
     };
+
+    const veh = vehiclesRef.current;
+    const isCompact =
+      (map.getCanvas().clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280)) < 768;
 
     // 1. Lay-by 1 (KM 243.4, authentic Bengaluru-origin NH-75 chainage!)
     {
       const lm = NH75_LANDMARKS.find((l) => l.id === "layby1")!;
       const pt = pointAtKm(geom, lm.corridorKm);
       const highlighted = selId === "4109" && opt4109 === "layby1";
-      const dLayby = lm.corridorKm - vehicles["4109"].corridorKm;
+      const dLayby = lm.corridorKm - veh["4109"].corridorKm;
       const subline =
         selId === "4109"
           ? dLayby > 0.05
@@ -336,7 +421,15 @@ export function CorridorMap({
         pt.lat,
         pt.elevM,
         2,
+        isCompact
+          ? `
+        <div style="
+          width:10px;height:10px;border-radius:999px;
+          background:#FFFFFF;border:3px solid ${highlighted ? "#0D9488" : "#475569"};
+          box-shadow:0 2px 6px rgba(15,34,26,0.32);
+        "></div>
         `
+          : `
         <div style="position:relative;width:12px;height:12px;">
           <div style="
             width:12px;height:12px;border-radius:999px;
@@ -367,15 +460,15 @@ export function CorridorMap({
       );
     }
 
-    // 2. Sakleshpur Bay (KM 241.0, 740 m, keeps 3/3 open visible in both views!)
+    // 2. Sakleshpur Bay (KM 241.0, 744 m, keeps 3/3 open visible on desktop!)
     {
       const lm = NH75_LANDMARKS.find((l) => l.id === "bay2")!;
       const pt = pointAtKm(geom, lm.corridorKm);
       const dBay2 =
         selId === "4088"
-          ? Math.max(0, lm.corridorKm - vehicles["4088"].corridorKm)
+          ? Math.max(0, lm.corridorKm - veh["4088"].corridorKm)
           : selId === "4109"
-            ? Math.max(0, lm.corridorKm - vehicles["4109"].corridorKm)
+            ? Math.max(0, lm.corridorKm - veh["4109"].corridorKm)
             : null;
       const distLabel =
         dBay2 !== null
@@ -390,7 +483,15 @@ export function CorridorMap({
         pt.lat,
         pt.elevM,
         2,
+        isCompact
+          ? `
+        <div style="
+          width:12px;height:12px;border-radius:3px;
+          background:#0F172A;border:2px solid #FFFFFF;
+          box-shadow:0 2px 8px rgba(15,23,42,0.38);
+        "></div>
         `
+          : `
         <div style="position:relative;width:14px;height:14px;">
           <div style="
             width:14px;height:14px;border-radius:3.5px;
@@ -420,7 +521,7 @@ export function CorridorMap({
     // 3. Red Transverse 110 °C Forecast Bar (dynamically positioned from live C3 ODE; hidden when no breach predicted!)
     if (selId === "4109" && breachKmRef.current !== null) {
       const bPt = pointAtKm(geom, breachKmRef.current);
-      const relDist = breachRelKmRef.current ?? Math.max(0, breachKmRef.current - vehicles["4109"].corridorKm);
+      const relDist = breachRelKmRef.current ?? Math.max(0, breachKmRef.current - veh["4109"].corridorKm);
       const crossDeg = Math.round(
         bPt.bearingDeg + 90 - (mode === "3d" ? -34 : -38)
       );
@@ -430,7 +531,16 @@ export function CorridorMap({
         bPt.lat,
         bPt.elevM,
         3,
+        isCompact
+          ? `
+        <div style="
+          width:18px;height:6px;border-radius:4px;
+          background:#DC2626;border:2px solid #FFFFFF;
+          transform:rotate(${crossDeg}deg);
+          box-shadow:0 2px 8px rgba(220,38,38,0.45);
+        "></div>
         `
+          : `
         <div style="position:relative;width:22px;height:22px;display:flex;align-items:center;justify-content:center;">
           <div style="
             width:22px;height:7px;border-radius:4px;
@@ -439,11 +549,11 @@ export function CorridorMap({
             box-shadow:0 2px 8px rgba(220,38,38,0.45);
           "></div>
           <div style="
-            position:absolute;top:50%;right:20px;width:16px;height:1.5px;
+            position:absolute;top:calc(50% - 8px);right:20px;width:16px;height:1.5px;
             background:#DC2626;transform:translateY(-50%);
           "></div>
           <div style="
-            position:absolute;top:50%;right:36px;transform:translateY(-50%);
+            position:absolute;top:calc(50% - 14px);right:36px;transform:translateY(-50%);
             background:rgba(255,255,255,0.97);
             border:1.5px solid #DC2626;
             border-radius:999px;padding:4px 11px;white-space:nowrap;
@@ -457,15 +567,65 @@ export function CorridorMap({
       );
     }
 
-    // 4. Vehicle 4109 — Consistent HIGH-CONTRAST DARK ACTIVE PIN when selected, anchored BELOW truck so zero road loops are hidden!
+    // 4. Vehicle 4109 — Consistent HIGH-CONTRAST DARK ACTIVE PIN when selected; compact chip on <768px!
     {
-      const v4109 = vehicles["4109"];
+      const v4109 = veh["4109"];
       const pt = pointAtKm(geom, v4109.corridorKm);
       const isSelected = selId === "4109";
+      const nearLayby = Math.abs(v4109.corridorKm - 2.05) < 0.65;
 
-      const html =
-        mode === "3d"
+      const html = isCompact
+        ? isSelected
           ? `
+          <div style="position:relative;width:12px;height:12px;">
+            <div style="
+              width:12px;height:12px;border-radius:999px;
+              background:#DC2626;border:2.5px solid #FFFFFF;
+              box-shadow:0 2px 8px rgba(220,38,38,0.45);
+            "></div>
+            <div style="
+              position:absolute;top:14px;left:50%;transform:translateX(-50%);
+              background:#0F172A;color:#FFFFFF;border-radius:999px;
+              padding:2px 8px;white-space:nowrap;
+              box-shadow:0 6px 16px -4px rgba(15,34,26,0.34);
+              font-family:var(--font-jetbrains-mono),monospace;font-size:10.5px;font-weight:600;
+            ">4109 ${Math.round(v4109.coolantC ?? 104)} °C</div>
+          </div>
+          `
+          : `
+          <div style="
+            width:14px;height:14px;border-radius:999px;
+            background:#DC2626;border:2.5px solid #FFFFFF;
+            box-shadow:0 2px 8px rgba(220,38,38,0.45);
+          "></div>
+          `
+        : mode === "3d"
+          ? nearLayby
+            ? `
+          <div style="position:relative;width:10px;height:10px;">
+            <div style="
+              position:absolute;top:50%;right:10px;transform:translateY(-50%);
+              width:14px;height:1.5px;background:${isSelected ? "#0F172A" : "#DC2626"};
+              box-shadow:0 1px 3px rgba(255,255,255,0.7);
+            "></div>
+            <div style="
+              position:absolute;top:50%;right:24px;transform:translateY(-50%);
+              background:${isSelected ? "#0F172A" : "rgba(255,255,255,0.97)"};
+              color:${isSelected ? "#FFFFFF" : "#0F172A"};
+              border:1.5px solid ${isSelected ? "#0F172A" : "#DC2626"};
+              border-radius:10px;padding:4px 11px;white-space:nowrap;
+              box-shadow:0 10px 24px -4px rgba(15,34,26,0.32);
+              display:inline-flex;align-items:center;gap:6px;
+              font-size:11.5px;
+            ">
+              <span style="width:7px;height:7px;border-radius:999px;background:#EF4444;display:inline-block;"></span>
+              <span style="font-family:var(--font-jetbrains-mono),monospace;font-weight:700;">4109</span>
+              <span style="font-family:var(--font-jetbrains-mono),monospace;color:${isSelected ? "#FCA5A5" : "#DC2626"};font-weight:600;">${Math.round(v4109.coolantC ?? 104)} °C</span>
+              ${isSelected ? `<span style="color:#5EEAD4;font-weight:600;font-size:10.5px;">↑ Uphill</span>` : ""}
+            </div>
+          </div>
+          `
+            : `
           <div style="position:relative;width:10px;height:10px;">
             <div style="
               position:absolute;top:10px;left:50%;transform:translateX(-50%);
@@ -520,9 +680,9 @@ export function CorridorMap({
       );
     }
 
-    // 5. Vehicle 4088 — Offset UP-LEFT with crisp leader line (zero hairpin occlusion + consistent typography!)
+    // 5. Vehicle 4088 — Offset UP-LEFT with crisp leader line on desktop; compact clickable beacon when unselected on <768px!
     {
-      const v4088 = vehicles["4088"];
+      const v4088 = veh["4088"];
       const pt = pointAtKm(geom, v4088.corridorKm);
       const isSelected = selId === "4088";
 
@@ -534,7 +694,32 @@ export function CorridorMap({
       const badgeColor = reconnected4088 ? "#0F766E" : "#B45309";
       const badgeColorDark = reconnected4088 ? "#34D399" : "#FBBF24";
 
-      const html = `
+      const html = isCompact
+        ? isSelected
+          ? `
+          <div style="position:relative;width:14px;height:14px;">
+            <div style="
+              width:14px;height:14px;border-radius:999px;
+              background:${reconnected4088 ? "#0D9488" : "#D97706"};border:2.5px solid #FFFFFF;
+              box-shadow:0 2px 8px rgba(217,119,6,0.45);
+            "></div>
+            <div style="
+              position:absolute;top:16px;left:50%;transform:translateX(-50%);
+              background:#0F172A;color:#FFFFFF;border-radius:999px;
+              padding:2px 8px;white-space:nowrap;
+              box-shadow:0 6px 16px -4px rgba(15,34,26,0.34);
+              font-family:var(--font-jetbrains-mono),monospace;font-size:10.5px;font-weight:600;
+            ">4088 ${reconnected4088 ? "Live" : "0xFE"}</div>
+          </div>
+          `
+          : `
+          <div style="
+            width:14px;height:14px;border-radius:999px;
+            background:${reconnected4088 ? "#0D9488" : "#D97706"};border:2.5px solid #FFFFFF;
+            box-shadow:0 2px 8px rgba(217,119,6,0.45);
+          "></div>
+          `
+        : `
         <div style="position:relative;width:18px;height:18px;">
           <svg width="18" height="18" viewBox="0 0 24 24" style="display:block;filter:drop-shadow(0 2px 5px rgba(217,119,6,0.4));">
             <circle cx="12" cy="12" r="9" fill="#FFFBEB" stroke="${reconnected4088 ? "#0D9488" : "#D97706"}" stroke-width="2.4" stroke-dasharray="${reconnected4088 ? "none" : "3.5 2.5"}" />
@@ -575,9 +760,9 @@ export function CorridorMap({
       );
     }
 
-    // 6. Vehicle 4012 — Parked at Bay 1, anchored ABOVE-LEFT with crisp stem so zero overlap with 4109 or highway!
+    // 6. Vehicle 4012 — Parked at Bay 1, anchored ABOVE-LEFT on desktop; compact clickable beacon when unselected on <768px!
     {
-      const v4012 = vehicles["4012"];
+      const v4012 = veh["4012"];
       const pt = pointAtKm(geom, v4012.corridorKm);
       const [lon, lat] = offsetLateral(pt.lon, pt.lat, pt.bearingDeg, -18);
       const isSelected = selId === "4012";
@@ -588,7 +773,32 @@ export function CorridorMap({
         lat,
         pt.elevM,
         mode === "3d" ? 4 : 0,
-        `
+        isCompact
+          ? isSelected
+            ? `
+          <div style="position:relative;width:12px;height:12px;">
+            <div style="
+              width:12px;height:12px;border-radius:999px;
+              background:#0F172A;border:2px solid #FFFFFF;
+              box-shadow:0 2px 6px rgba(15,34,26,0.34);
+            "></div>
+            <div style="
+              position:absolute;top:14px;left:50%;transform:translateX(-50%);
+              background:#0F172A;color:#FFFFFF;border-radius:999px;
+              padding:2px 8px;white-space:nowrap;
+              box-shadow:0 6px 16px -4px rgba(15,34,26,0.34);
+              font-family:var(--font-jetbrains-mono),monospace;font-size:10.5px;font-weight:600;
+            ">4012 Bay</div>
+          </div>
+          `
+            : `
+          <div style="
+            width:14px;height:14px;border-radius:999px;
+            background:#475569;border:2px solid #FFFFFF;
+            box-shadow:0 2px 6px rgba(15,34,26,0.28);
+          "></div>
+          `
+          : `
         <div style="position:relative;width:12px;height:12px;">
           <div style="
             width:12px;height:12px;border-radius:999px;
@@ -618,6 +828,9 @@ export function CorridorMap({
       );
     }
 
+    for (const stalePin of existingById.values()) stalePin.el.remove();
+    pinsRef.current = nextPins;
+
     if (mode === "2d") {
       projectPins2D(map);
     } else {
@@ -625,14 +838,93 @@ export function CorridorMap({
     }
   };
 
+  const syncViewModeVisuals = (
+    map: maplibregl.Map,
+    geom: CorridorGeometry,
+    mode: "3d" | "2d",
+    selId: VehicleId,
+    opt4109: Option4109Id,
+    reconnected4088: boolean,
+    isTraceOpen: boolean,
+    duration: number
+  ) => {
+    const is3d = mode === "3d";
+    map.setTerrain(
+      is3d ? { source: "terrainDem", exaggeration: TERRAIN_EXAGGERATION } : null
+    );
+
+    if (map.getLayer("western-ghats-satellite")) {
+      map.setLayoutProperty(
+        "western-ghats-satellite",
+        "visibility",
+        is3d ? "visible" : "none"
+      );
+    }
+    if (map.getLayer("bg-sage-mist")) {
+      map.setPaintProperty(
+        "bg-sage-mist",
+        "background-color",
+        is3d ? "#CFE4D3" : "#EFECE6"
+      );
+    }
+    if (map.getLayer("contour-minor")) {
+      map.setPaintProperty(
+        "contour-minor",
+        "line-color",
+        is3d ? "#EDF5EE" : "#A39B8B"
+      );
+      map.setPaintProperty(
+        "contour-minor",
+        "line-opacity",
+        is3d ? 0.24 : 0.42
+      );
+    }
+    if (map.getLayer("contour-major")) {
+      map.setPaintProperty(
+        "contour-major",
+        "line-color",
+        is3d ? "#F4FAF5" : "#7F7768"
+      );
+      map.setPaintProperty(
+        "contour-major",
+        "line-opacity",
+        is3d ? 0.42 : 0.6
+      );
+    }
+    if (map.getLayer("contour-labels")) {
+      map.setLayoutProperty(
+        "contour-labels",
+        "visibility",
+        is3d ? "none" : "visible"
+      );
+    }
+
+    if (!is3d && !scaleCtrlRef.current) {
+      const ctrl = new maplibregl.ScaleControl({ maxWidth: 112, unit: "metric" });
+      map.addControl(ctrl, "top-right");
+      scaleCtrlRef.current = ctrl;
+    } else if (is3d && scaleCtrlRef.current) {
+      map.removeControl(scaleCtrlRef.current);
+      scaleCtrlRef.current = null;
+    }
+
+    applyCamera(map, geom, mode, selId, isTraceOpen, duration);
+    syncProjectedPins(map, geom, selId, opt4109, reconnected4088, mode);
+  };
+
   useEffect(() => {
     let cancelled = false;
     let map: maplibregl.Map | null = null;
     let cleanupCompass: (() => void) | null = null;
+    let disposeRenderer: (() => void) | null = null;
 
     async function init() {
       if (!containerRef.current) return;
+      setMapError(null);
       const res = await fetch("/geo/nh75_shiradi_real.json");
+      if (!res.ok) {
+        throw new Error(`Corridor geometry HTTP ${res.status}`);
+      }
       const raw: Nh75CorridorData = await res.json();
       if (cancelled) return;
 
@@ -640,9 +932,10 @@ export function CorridorMap({
       geomRef.current = geom;
 
       // Compute exact 3D road poses for ALL THREE featured trucks (uniform 3D vehicle language!)
-      const pt4109 = pointAtKm(geom, vehicles["4109"].corridorKm);
-      const pt4088 = pointAtKm(geom, vehicles["4088"].corridorKm);
-      const pt4012 = pointAtKm(geom, vehicles["4012"].corridorKm);
+      const initVehicles = vehiclesRef.current;
+      const pt4109 = pointAtKm(geom, initVehicles["4109"].corridorKm);
+      const pt4088 = pointAtKm(geom, initVehicles["4088"].corridorKm);
+      const pt4012 = pointAtKm(geom, initVehicles["4012"].corridorKm);
       const [lon4012, lat4012] = offsetLateral(
         pt4012.lon,
         pt4012.lat,
@@ -1121,6 +1414,10 @@ export function CorridorMap({
           });
           threeRenderer.autoClear = false;
           threeRenderer.outputColorSpace = THREE.SRGBColorSpace;
+          disposeRenderer = () => {
+            threeRenderer?.dispose();
+            threeRenderer = null;
+          };
         },
         render(_gl, options) {
           const mainMatArr = options.defaultProjectionData
@@ -1198,22 +1495,29 @@ export function CorridorMap({
         if (!map.getLayer("reachline-3d-trucks")) {
           map.addLayer(truckLayer);
         }
-        applyCamera(map, geom, viewMode, selectedId, traceOpen, 0);
         syncRouteSources(
           map,
           geom,
-          selectedId,
-          selectedOption4109,
-          truck4088Reconnected
+          selectedIdRef.current,
+          selectedOptionRef.current,
+          truck4088ReconnectedRef.current
         );
-        syncProjectedPins(
+        syncViewModeVisuals(
           map,
           geom,
-          selectedId,
-          selectedOption4109,
-          truck4088Reconnected,
-          viewMode
+          viewModeRef.current,
+          selectedIdRef.current,
+          selectedOptionRef.current,
+          truck4088ReconnectedRef.current,
+          traceOpenRef.current,
+          0
         );
+      });
+
+      map.on("error", (ev) => {
+        if (!cancelled && !mapReadyRef.current && ev?.error) {
+          setMapError(ev.error.message || "Unable to render 3D map");
+        }
       });
 
       map.on("render", () => {
@@ -1221,15 +1525,49 @@ export function CorridorMap({
           projectPins2D(map);
         }
       });
+
+      let lastMobileBp =
+        (containerRef.current.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280)) < 768;
+      map.on("resize", () => {
+        if (cancelled || !map || !geomRef.current || !mapReadyRef.current) return;
+        const nextMobileBp =
+          (map.getCanvas().clientWidth || (typeof window !== "undefined" ? window.innerWidth : 1280)) < 768;
+        if (nextMobileBp !== lastMobileBp) {
+          lastMobileBp = nextMobileBp;
+          applyCamera(
+            map,
+            geomRef.current,
+            viewModeRef.current,
+            selectedIdRef.current,
+            traceOpenRef.current,
+            0
+          );
+          syncProjectedPins(
+            map,
+            geomRef.current,
+            selectedIdRef.current,
+            selectedOptionRef.current,
+            truck4088ReconnectedRef.current,
+            viewModeRef.current
+          );
+        }
+      });
     }
 
-    init();
+    init().catch((err) => {
+      if (!cancelled) {
+        setMapError(err instanceof Error ? err.message : "Unable to initialize map");
+      }
+    });
 
     return () => {
       cancelled = true;
       mapReadyRef.current = false;
       cleanupCompass?.();
       cleanupCompass = null;
+      disposeRenderer?.();
+      disposeRenderer = null;
+      scaleCtrlRef.current = null;
       for (const p of pinsRef.current) p.el.remove();
       pinsRef.current = [];
       if (hoverPinRef.current) {
@@ -1240,7 +1578,7 @@ export function CorridorMap({
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [retryNonce]);
 
   // Toggle smoothly between 3D Western Ghats + contours + 3D trucks and 2D flat Swiss Topo + metric scale
   useEffect(() => {
@@ -1248,74 +1586,15 @@ export function CorridorMap({
     const geom = geomRef.current;
     if (!map || !geom || !mapReadyRef.current) return;
 
-    const is3d = viewMode === "3d";
-    map.setTerrain(
-      is3d ? { source: "terrainDem", exaggeration: TERRAIN_EXAGGERATION } : null
-    );
-
-    if (map.getLayer("western-ghats-satellite")) {
-      map.setLayoutProperty(
-        "western-ghats-satellite",
-        "visibility",
-        is3d ? "visible" : "none"
-      );
-    }
-    if (map.getLayer("bg-sage-mist")) {
-      map.setPaintProperty(
-        "bg-sage-mist",
-        "background-color",
-        is3d ? "#CFE4D3" : "#EFECE6"
-      );
-    }
-    if (map.getLayer("contour-minor")) {
-      map.setPaintProperty(
-        "contour-minor",
-        "line-color",
-        is3d ? "#EDF5EE" : "#A39B8B"
-      );
-      map.setPaintProperty(
-        "contour-minor",
-        "line-opacity",
-        is3d ? 0.24 : 0.42
-      );
-    }
-    if (map.getLayer("contour-major")) {
-      map.setPaintProperty(
-        "contour-major",
-        "line-color",
-        is3d ? "#F4FAF5" : "#7F7768"
-      );
-      map.setPaintProperty(
-        "contour-major",
-        "line-opacity",
-        is3d ? 0.42 : 0.6
-      );
-    }
-    if (map.getLayer("contour-labels")) {
-      map.setLayoutProperty(
-        "contour-labels",
-        "visibility",
-        is3d ? "none" : "visible"
-      );
-    }
-
-    if (!is3d && !scaleCtrlRef.current) {
-      const ctrl = new maplibregl.ScaleControl({ maxWidth: 112, unit: "metric" });
-      map.addControl(ctrl, "top-right");
-      scaleCtrlRef.current = ctrl;
-    } else if (is3d && scaleCtrlRef.current) {
-      map.removeControl(scaleCtrlRef.current);
-      scaleCtrlRef.current = null;
-    }
-
-    applyCamera(map, geom, viewMode, selectedId, traceOpen, 520);
-    syncProjectedPins(
+    syncViewModeVisuals(
       map,
       geom,
+      viewMode,
       selectedId,
       selectedOption4109,
       truck4088Reconnected,
-      viewMode
+      traceOpen,
+      520
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewMode]);
@@ -1348,14 +1627,33 @@ export function CorridorMap({
       truck4088Reconnected,
       viewMode
     );
-    applyCamera(map, geom, viewMode, selectedId, traceOpen, 480);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     selectedId,
     selectedOption4109,
     truck4088Reconnected,
     traceOpen,
+    breachCorridorKm,
+    breachRelKm,
   ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const geom = geomRef.current;
+    if (!map || !geom || !mapReadyRef.current) return;
+    applyCamera(map, geom, viewModeRef.current, selectedId, traceOpenRef.current, 480);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const geom = geomRef.current;
+    if (!map || !geom || !mapReadyRef.current) return;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    if (viewModeRef.current === "2d" || vw < 1024) {
+      applyCamera(map, geom, viewModeRef.current, selectedIdRef.current, traceOpen, 380);
+    }
+  }, [traceOpen]);
 
   // Live 1 Hz telemetry sync: smoothly move 3D trucks, route ribbons, and temperature pins WITHOUT re-flying the camera!
   useEffect(() => {
@@ -1401,12 +1699,15 @@ export function CorridorMap({
 
     const pt = pointAtKm(geom, vehicles["4109"].corridorKm + hoveredKm);
     if (!hoverPinRef.current) {
+      const html = `<div style="width:13px;height:13px;border-radius:999px;background:#FFFFFF;border:3px solid #0D9488;box-shadow:0 0 0 4px rgba(13,148,136,0.25);"></div>`;
       const el = document.createElement("div");
+      el.setAttribute("data-hover-pin", "true");
       el.style.position = "absolute";
       el.style.top = "0";
       el.style.left = "0";
       el.style.pointerEvents = "none";
-      el.innerHTML = `<div style="width:13px;height:13px;border-radius:999px;background:#FFFFFF;border:3px solid #0D9488;box-shadow:0 0 0 4px rgba(13,148,136,0.25);"></div>`;
+      el.style.opacity = "0";
+      el.innerHTML = html;
       overlay.appendChild(el);
       hoverPinRef.current = {
         id: "hover-scrubber",
@@ -1415,6 +1716,7 @@ export function CorridorMap({
         fallbackElevM: pt.elevM,
         extraElevM: 3,
         el,
+        lastHtml: html,
       };
     } else {
       hoverPinRef.current.lon = pt.lon;
@@ -1435,14 +1737,38 @@ export function CorridorMap({
     >
       <div ref={containerRef} className="w-full h-full" />
 
+      {mapError && (
+        <div
+          role="alert"
+          className="absolute inset-0 z-15 flex items-center justify-center bg-[#CFE4D3]/92 backdrop-blur-sm p-6"
+        >
+          <div className="max-w-sm rounded-[14px] bg-[#FFFFFF] border border-[#CBD5E1] px-4 py-3 text-center shadow-[0_10px_28px_rgba(15,23,42,0.14)]">
+            <div className="text-[13px] font-semibold text-[#0F172A]">
+              Corridor map unavailable
+            </div>
+            <p className="mt-1 text-[11.5px] text-[#475569]">{mapError}</p>
+            <button
+              type="button"
+              onClick={() => setRetryNonce((n) => n + 1)}
+              className="mt-2.5 h-[30px] px-3.5 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-[#FFFFFF] text-[11.5px] font-medium cursor-pointer"
+            >
+              Retry map
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Pixel-exact 3D/2D projected overlay pins locked to the WebGL clip matrix */}
       <div
         ref={overlayRef}
         className="pointer-events-none absolute inset-0 overflow-hidden z-10"
       />
 
-      {/* Clickable bottom-right attribution crediting OpenStreetMap ODbL */}
-      <div className="pointer-events-auto absolute bottom-[5px] right-[20px] z-10 text-[9.5px] font-medium text-[#2F4739]/85 drop-shadow-[0_1px_1px_rgba(255,255,255,0.7)]">
+      {/* Clickable bottom attribution crediting OpenStreetMap ODbL */}
+      <div
+        data-map-attribution="true"
+        className="pointer-events-auto absolute bottom-[2px] inset-x-0 text-center lg:inset-x-auto lg:bottom-[5px] lg:right-[20px] lg:text-right z-10 text-[8.5px] lg:text-[9.5px] font-medium text-[#2F4739]/85 drop-shadow-[0_1px_1px_rgba(255,255,255,0.7)]"
+      >
         © Esri ·{" "}
         <a
           href="https://www.openstreetmap.org/copyright"

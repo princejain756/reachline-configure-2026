@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, Pause, Play, RotateCcw, Zap, Activity, RefreshCw } from "lucide-react";
 import { VehicleId } from "@/lib/previewFixtures";
 
@@ -22,6 +22,7 @@ interface BottomDockProps {
   onResetScenario?: () => void;
   liveConnected?: boolean;
   recordedActive?: boolean;
+  captureLoadError?: string | null;
   replayProgressLabel?: string | null;
   liveLatencyP50Ms?: number | null;
   coolantC4109?: number;
@@ -46,13 +47,35 @@ export function BottomDock({
   onResetScenario,
   liveConnected = false,
   recordedActive = false,
+  captureLoadError = null,
   replayProgressLabel = null,
   liveLatencyP50Ms = null,
   coolantC4109 = 104,
   coolantC4088 = null,
 }: BottomDockProps) {
   const [simMenuOpen, setSimMenuOpen] = useState(false);
+  const dockWrapRef = useRef<HTMLDivElement | null>(null);
   const is4088Faulted = !truck4088Reconnected;
+
+  useEffect(() => {
+    if (!simMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dockWrapRef.current && !dockWrapRef.current.contains(e.target as Node)) {
+        setSimMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSimMenuOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [simMenuOpen]);
 
   const tabs: {
     id: VehicleId;
@@ -77,14 +100,17 @@ export function BottomDock({
   ];
 
   return (
-    <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-30 select-none">
+    <div
+      ref={dockWrapRef}
+      className="absolute bottom-[18px] left-3 right-3 lg:bottom-5 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 z-30 select-none flex justify-center"
+    >
       {/* Compact Sim / Replay Harness Popover */}
       {simMenuOpen && (
-        <div className="absolute bottom-[56px] right-0 rounded-[12px] bg-[#141A1F]/96 backdrop-blur-md border border-[#2C3740] px-3 py-2.5 text-[#F8FAFC] shadow-[0_14px_34px_rgba(0,0,0,0.28)] flex items-center gap-2 whitespace-nowrap">
+        <div className="absolute bottom-[calc(100%+10px)] right-0 max-w-[calc(100vw-24px)] rounded-[12px] bg-[#141A1F]/96 backdrop-blur-md border border-[#2C3740] px-3 py-2.5 text-[#F8FAFC] shadow-[0_14px_34px_rgba(0,0,0,0.28)] flex flex-wrap items-center justify-end gap-2 lg:whitespace-nowrap lg:flex-nowrap">
           <span className="font-mono-tech text-[9.5px] uppercase tracking-[0.06em] text-[#94A3B8] pr-1">
             {liveConnected ? "LIVE SANDBOX" : recordedActive ? `RECORDED ${replayProgressLabel || ""}` : "OFFLINE"}
           </span>
-          {!liveConnected && (
+          {!liveConnected && recordedActive && (
             <>
               <button
                 type="button"
@@ -107,6 +133,11 @@ export function BottomDock({
                 <span>−10s</span>
               </button>
             </>
+          )}
+          {!liveConnected && !recordedActive && (
+            <span className="text-[11px] text-[#CBD5E1]">
+              {captureLoadError ? "Capture failed to load (static preview)" : "Static preview (Condense Live offline)"}
+            </span>
           )}
           {liveConnected && (
             <>
@@ -164,7 +195,7 @@ export function BottomDock({
       )}
 
       {/* Calm Floating Bottom Dock with Explicit 3D | 2D Segmented Mode Switcher */}
-      <footer className="h-[46px] rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-dock px-2.5 flex items-center gap-2.5 whitespace-nowrap">
+      <footer className="w-full lg:w-auto min-h-[46px] lg:h-[46px] rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-dock px-2 py-1.5 lg:px-2.5 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-center gap-1.5 lg:gap-2.5 lg:whitespace-nowrap">
         <nav className="flex items-center gap-1.5" aria-label="Corridor trucks">
           {tabs.map((t) => {
             const active = selectedId === t.id;
@@ -174,7 +205,7 @@ export function BottomDock({
                 type="button"
                 data-vehicle-tab={t.id}
                 onClick={() => onSelectVehicle(t.id)}
-                className={`h-[32px] px-3 rounded-full inline-flex items-center gap-2 text-[12px] cursor-pointer ${
+                className={`h-[30px] sm:h-[32px] px-2 sm:px-2.5 lg:px-3 rounded-full inline-flex items-center gap-1 sm:gap-1.5 lg:gap-2 text-[11.5px] sm:text-[12px] cursor-pointer ${
                   active
                     ? "bg-[#0F172A] text-[#FFFFFF] shadow-[0_2px_8px_rgba(15,23,42,0.22)]"
                     : "bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A]"
@@ -188,7 +219,7 @@ export function BottomDock({
                   {t.id}
                 </span>
                 <span
-                  className={`text-[11px] font-medium ${
+                  className={`text-[10.5px] sm:text-[11px] font-medium ${
                     active
                       ? "text-[#E2E8F0]"
                       : t.accent === "amber"
@@ -205,13 +236,13 @@ export function BottomDock({
           })}
         </nav>
 
-        <span className="h-5 w-px bg-[#E2E8F0]" aria-hidden />
+        <span className="hidden lg:inline-block h-5 w-px bg-[#E2E8F0]" aria-hidden />
 
         {/* Stream Trace Toggle */}
         <button
           type="button"
           onClick={onToggleTrace}
-          className={`h-[32px] px-3 rounded-full inline-flex items-center gap-2 text-[11.5px] transition-colors cursor-pointer ${
+          className={`h-[30px] sm:h-[32px] px-2 sm:px-2.5 lg:px-3 rounded-full inline-flex items-center gap-1 sm:gap-1.5 lg:gap-2 text-[11px] sm:text-[11.5px] transition-colors cursor-pointer ${
             traceOpen
               ? "bg-[#EFFBF7] border border-[#0D9488]/45 text-[#0F172A]"
               : "hover:bg-[#F8FAFC] text-[#1E293B]"
@@ -238,7 +269,7 @@ export function BottomDock({
           </span>
         </button>
 
-        <span className="h-5 w-px bg-[#E2E8F0]" aria-hidden />
+        <span className="hidden lg:inline-block h-5 w-px bg-[#E2E8F0]" aria-hidden />
 
         {/* Unambiguous Segmented 3D | 2D Camera Toggle */}
         <div
@@ -283,11 +314,17 @@ export function BottomDock({
           }`}
         >
           <span>
-            {liveConnected
-              ? "Condense Live"
-              : recordedActive
-                ? "Recorded Run"
-                : "Offline"}
+            {liveConnected ? (
+              <>
+                <span className="hidden sm:inline">Condense </span>Live
+              </>
+            ) : recordedActive ? (
+              <>
+                <span className="hidden sm:inline">Recorded </span>Run
+              </>
+            ) : (
+              "Offline"
+            )}
           </span>
           <ChevronDown className="w-3 h-3" strokeWidth={2} />
         </button>

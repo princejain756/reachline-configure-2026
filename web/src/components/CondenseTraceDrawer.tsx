@@ -31,14 +31,17 @@ export function CondenseTraceDrawer({
   if (!open) return null;
 
   const hasStreamData = liveConnected || recordedActive;
-  const isQuarantined = vehicle.id === "4088" && !truck4088Reconnected;
+  const awaitingVehicle = hasStreamData && !liveAdvisory;
+  const isQuarantined = vehicle.id === "4088" && !truck4088Reconnected && !awaitingVehicle;
+  const isLocked = isQuarantined && (liveAdvisory ? Boolean(liveAdvisory.advisory_locked) : true);
+  const isInhibited = isQuarantined && liveAdvisory?.advisory_locked === false;
   const dm1Confirmed = Boolean(liveAdvisory?.signal_quality?.dm1_confirmed);
 
-  const liveNormPart = liveAdvisory?.kafka_trace?.norm_partition ?? liveMetrics?.offsets?.norm?.p ?? 0;
-  const liveNormOffset = liveAdvisory?.kafka_trace?.norm_offset ?? liveMetrics?.offsets?.norm?.o ?? null;
+  const liveNormPart = liveAdvisory?.kafka_trace?.norm_partition ?? (hasStreamData ? null : (liveMetrics?.offsets?.norm?.p ?? 0));
+  const liveNormOffset = liveAdvisory?.kafka_trace?.norm_offset ?? (hasStreamData ? null : (liveMetrics?.offsets?.norm?.o ?? null));
   const liveDlqPart = liveMetrics?.offsets?.dlq?.p ?? 1;
   const liveDlqOffset = liveMetrics?.offsets?.dlq?.o ?? null;
-  const liveDlqTotal = liveAdvisory?.gate_metrics?.dlq_count_vehicle ?? liveMetrics?.dlq_total ?? 0;
+  const liveDlqTotal = awaitingVehicle ? 0 : (liveAdvisory?.gate_metrics?.dlq_count_vehicle ?? liveMetrics?.dlq_total ?? 0);
   const c1c3P50 = liveMetrics?.pipeline_latency?.p50_ms;
   const c1c3P95 = liveMetrics?.pipeline_latency?.p95_ms;
   const c1c5P50 = liveMetrics?.c1_to_c5_latency?.p50_ms;
@@ -92,30 +95,34 @@ export function CondenseTraceDrawer({
 
   const evTimeLabel = liveAdvisory?.event_time_ms ? `${formatIstMs(liveAdvisory.event_time_ms)} IST` : "";
 
-  const displayMeta = isQuarantined
-    ? showKafkaMeta
-      ? hasStreamData && liveDlqOffset != null
-        ? `Part ${liveDlqPart} · Offset ${liveDlqOffset} (adelev8-labs_dlq_v1) · ${liveDlqTotal} masked`
-        : `adelev8-labs_dlq_v1 · ${liveDlqTotal} SPN 110 masked`
-      : `SPN 110 masked (${liveDlqTotal}×); SPN 174/175 forwarded live${evTimeLabel ? ` · ${evTimeLabel}` : ""}`
-    : showKafkaMeta
-      ? hasStreamData && liveNormOffset != null
-        ? `Part ${liveNormPart} · Offset ${liveNormOffset} (adelev8-labs_norm_telemetry_v1)`
-        : "adelev8-labs_norm_telemetry_v1"
-      : `All 7 J1939 PGNs decoded live${evTimeLabel ? ` · ${evTimeLabel}` : ""}`;
+  const displayMeta = awaitingVehicle
+    ? "Awaiting first recorded telemetry tick for this vehicle"
+    : isQuarantined
+      ? showKafkaMeta
+        ? hasStreamData && liveDlqOffset != null
+          ? `Part ${liveDlqPart} · Offset ${liveDlqOffset} (adelev8-labs_dlq_v1) · ${liveDlqTotal} masked`
+          : `adelev8-labs_dlq_v1 · ${liveDlqTotal} SPN 110 masked`
+        : `SPN 110 masked (${liveDlqTotal}×); SPN 174/175 forwarded live${evTimeLabel ? ` · ${evTimeLabel}` : ""}`
+      : showKafkaMeta
+        ? hasStreamData && liveNormOffset != null && liveNormPart != null
+          ? `Part ${liveNormPart} · Offset ${liveNormOffset} (adelev8-labs_norm_telemetry_v1)`
+          : "adelev8-labs_norm_telemetry_v1"
+        : `All 7 J1939 PGNs decoded live${evTimeLabel ? ` · ${evTimeLabel}` : ""}`;
 
   const obs = liveAdvisory?.observer_state;
   const observerSummary = obs
     ? `Eff UA=${obs.ua_scale_est} · GVW ${obs.mass_est_t}t${obs.mass_is_prior ? " (prior)" : ""} · reordered ${obs.reordered_frames}`
-    : "Quarantine: 0 masked";
+    : awaitingVehicle
+      ? "Awaiting vehicle frame in capture"
+      : "Quarantine: 0 masked";
 
   return (
     <section
       aria-label="Stream Trace Inspector"
-      className="absolute left-3 right-3 md:left-[418px] md:right-5 bottom-[78px] rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card z-25 flex flex-col overflow-hidden select-none"
+      className="absolute left-3 right-3 bottom-[108px] md:bottom-[76px] lg:left-[418px] lg:right-5 lg:bottom-[78px] max-h-[52dvh] lg:max-h-none overflow-y-auto lg:overflow-hidden rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card z-25 flex flex-col select-none"
     >
-      <div className="h-[36px] shrink-0 bg-[#F8FAFC]/90 border-b border-[#E2E8F0] px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="min-h-[36px] shrink-0 bg-[#F8FAFC]/90 border-b border-[#E2E8F0] px-3 lg:px-4 py-1.5 lg:py-0 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 lg:gap-2.5 min-w-0 flex-wrap">
           <span className="text-[12px] font-semibold text-[#0F172A]">
             Condense Stream Trace
           </span>
@@ -129,7 +136,7 @@ export function CondenseTraceDrawer({
           )}
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 lg:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => setShowKafkaMeta((v) => !v)}
@@ -142,9 +149,13 @@ export function CondenseTraceDrawer({
             {showKafkaMeta ? "Topics On" : "Show Topics"}
           </button>
           <span className="font-mono-tech text-[10.5px] text-[#334155]">
-            {hasStreamData && c1c3P50 != null
+            {liveConnected && c1c3P50 != null
               ? `C1→C3 p50 ${c1c3P50} ms (p95 ${c1c3P95 ?? c1c3P50} ms)${c1c5P50 != null ? ` · Edge C5 ${c1c5P50} ms` : ""}`
-              : "Offline preview"}
+              : recordedActive
+                ? liveAdvisory?.pipeline_e2e_ms != null
+                  ? `Recorded tick ${liveAdvisory.pipeline_e2e_ms} ms`
+                  : "Recorded run (awaiting tick)"
+                : "Offline preview"}
           </span>
           <button
             type="button"
@@ -157,7 +168,7 @@ export function CondenseTraceDrawer({
         </div>
       </div>
 
-      <div className="grid grid-cols-[1fr_1px_304px]">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_1px_268px] xl:grid-cols-[1fr_1px_304px]">
         <div className="px-4 py-2.5 flex flex-col justify-between gap-1.5 min-w-0">
           <svg
             viewBox="0 0 600 94"
@@ -205,7 +216,7 @@ export function CondenseTraceDrawer({
               {showKafkaMeta ? "norm_telem" : "C3: Reach ODE"}
             </text>
             <text x="398" y="38" textAnchor="middle" className="font-mono-tech" fontSize="9.5" fontWeight="500" fill="#0F766E">
-              {isQuarantined ? `Oil ${liveOilRounded} °C live` : "RLS + 3-branch"}
+              {isQuarantined ? (liveOilRounded !== null ? `Oil ${liveOilRounded} °C live` : "Oil N/A") : "RLS + 3-branch"}
             </text>
 
             <line
@@ -233,7 +244,7 @@ export function CondenseTraceDrawer({
               {showKafkaMeta ? "dispatch_ledger" : "C4: Ledger"}
             </text>
             <text x="543" y="38" textAnchor="middle" className="font-mono-tech" fontSize="9.5" fontWeight="600" fill={isQuarantined ? "#B45309" : "#0F766E"}>
-              {isQuarantined ? "LOCKED (0 sent)" : vehicle.id === "4012" ? "SUPPRESSED" : "AUTHORITATIVE"}
+              {awaitingVehicle ? "AWAITING TICK" : isLocked ? "LOCKED (0 sent)" : isInhibited ? "INHIBITED (0 sent)" : vehicle.id === "4012" ? "SUPPRESSED" : "AUTHORITATIVE"}
             </text>
 
             <path
@@ -271,9 +282,9 @@ export function CondenseTraceDrawer({
           </svg>
         </div>
 
-        <div className="bg-[#E2E8F0] w-px h-full" aria-hidden />
+        <div className="hidden lg:block bg-[#E2E8F0] w-px h-full" aria-hidden />
 
-        <div className="px-3.5 py-2.5 flex flex-col justify-between bg-[#F8FAFC]/75">
+        <div className="px-3.5 py-2.5 flex flex-col justify-between gap-2 bg-[#F8FAFC]/75 border-t lg:border-t-0 border-[#E2E8F0]">
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono-tech text-[10.5px] font-semibold text-[#0F172A]">
               {vehicle.j1939Pgn}

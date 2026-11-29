@@ -12,7 +12,7 @@ export interface CorridorMeta {
 
 export const CORRIDOR_META: CorridorMeta = {
   corridorName: "Shiradi Ghat",
-  elevationRange: "542 → 740 m",
+  elevationRange: "542 → 744 m",
   totalInCorridor: 3,
   alertsCount: 3,
   nominalCount: 0,
@@ -50,7 +50,7 @@ export const NH75_LANDMARKS: LandmarkSpec[] = [
     name: "Sakleshpur Bay",
     corridorKm: 4.45,
     chainageLabel: "KM 241.0",
-    elevM: 740,
+    elevM: 744,
     openCountLabel: "3/3 open (sim)",
   },
 ];
@@ -64,6 +64,21 @@ export interface GradeSegment {
   label: string;
   tone: "steep" | "mid" | "mild";
 }
+
+export interface CorridorGradeZone {
+  startKm: number;
+  endKm: number;
+  label: string;
+  tone: "steep" | "mid" | "mild";
+}
+
+export const CORRIDOR_GRADE_ZONES: CorridorGradeZone[] = [
+  { startKm: 0.5, endKm: 1.0, label: "+4.5%", tone: "mild" },
+  { startKm: 1.0, endKm: 2.05, label: "+7.8%", tone: "steep" },
+  { startKm: 2.05, endKm: 3.5, label: "+6.4%", tone: "mid" },
+  { startKm: 3.5, endKm: 4.0, label: "+5.2%", tone: "mild" },
+  { startKm: 4.0, endKm: 4.45, label: "+4.2%", tone: "mild" },
+];
 
 export const GRADE_SEGMENTS_4109: GradeSegment[] = [
   { startKm: 0.0, endKm: 1.2, widthPct: 40, label: "+7.8%", tone: "steep" },

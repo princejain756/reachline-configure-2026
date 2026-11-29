@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ArrowRight, Lock, Radio, CheckCircle2, X, AlertTriangle } from "lucide-react";
 import {
   DISPATCH_OPTIONS_4109,
@@ -65,9 +65,15 @@ export function DecisionCard({
 }: DecisionCardProps) {
   const [radioBanner, setRadioBanner] = useState<string | null>(null);
 
+  useEffect(() => {
+    setRadioBanner(null);
+  }, [vehicle.id]);
+
   const is4109 = vehicle.id === "4109";
   const is4088 = vehicle.id === "4088";
-  const is4088Locked = is4088 && !truck4088Reconnected;
+  const hasStreamData = liveConnected || recordedActive;
+  const awaitingVehicle = hasStreamData && !liveAdvisory;
+  const is4088Locked = is4088 && !truck4088Reconnected && !awaitingVehicle;
 
   const activeOptionMeta =
     DISPATCH_OPTIONS_4109.find((o) => o.id === selectedOption4109) ??
@@ -76,7 +82,6 @@ export function DecisionCard({
   const forecast = liveAdvisory?.forecast ?? null;
   const liveOptA = forecast?.options?.find((o) => o.id === "layby1");
   const liveOptB = forecast?.options?.find((o) => o.id === "gear3");
-  const hasStreamData = liveConnected || recordedActive;
   // Fail closed when live/recorded stream is active and an option is absent from C3 forecast
   const optAEligible = liveOptA ? liveOptA.eligible : !hasStreamData;
   const optBEligible = liveOptB ? liveOptB.eligible : !hasStreamData;
@@ -133,11 +138,15 @@ export function DecisionCard({
         : !selectedOptEligible
           ? selectedOption4109 === "layby1"
             ? "Turnout Ineligible (Select Gear 2)"
-            : "Withhold Dispatch (No Safe Reach)"
+            : "Withhold (No Safe Reach)"
           : activeOptionMeta.ctaLabel;
 
   return (
-    <aside className="absolute top-5 left-5 w-[382px] max-w-[calc(100vw-40px)] rounded-[18px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card px-5 py-4 z-20 select-none">
+    <aside
+      className={`absolute left-3 right-3 bottom-[108px] max-h-[68dvh] overflow-y-auto md:top-[56px] md:bottom-auto md:left-3 md:right-auto md:w-[372px] md:max-h-[calc(100dvh-132px)] lg:top-5 lg:left-5 lg:w-[382px] lg:max-h-[calc(100dvh-88px)] rounded-[18px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card px-4 lg:px-5 py-2 md:py-3.5 lg:py-4 z-20 select-none ${
+        traceOpen ? "hidden lg:block" : ""
+      }`}
+    >
       {/* Structured Header Row */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -187,15 +196,15 @@ export function DecisionCard({
 
       {/* VIEW 1: 4109 ACTIVE DECISION CARD */}
       {is4109 && (
-        <div className="mt-2.5">
+        <div className="mt-1.5 md:mt-2.5">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-[20px] font-semibold tracking-[-0.025em] leading-[1.15] text-[#0F172A]">
+            <h1 className="text-[17px] md:text-[20px] font-semibold tracking-[-0.025em] leading-[1.15] text-[#0F172A]">
               {headline4109}
             </h1>
           </div>
 
           {/* Structured 3-Column Tabular Key-Value Bar (strictly live/recorded data) */}
-          <div className="mt-2 grid grid-cols-3 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1.5">
+          <div className="mt-1.5 md:mt-2 grid grid-cols-3 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1 md:py-1.5">
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
                 Coolant / Oil
@@ -254,6 +263,7 @@ export function DecisionCard({
               onHoverKm={onHoverKm}
               liveForecast={forecast}
               speedKmh4109={vehicle.speedKmh}
+              corridorKm4109={vehicle.corridorKm}
             />
           </div>
 
@@ -268,11 +278,11 @@ export function DecisionCard({
             const marginB = Math.max(0, 110 - Number(peakB)).toFixed(1);
 
             return (
-              <div className="mt-2.5 space-y-1.5">
+              <div className="mt-1.5 md:mt-2.5 space-y-1 md:space-y-1.5">
                 <button
                   type="button"
                   onClick={() => onSelectOption4109("layby1")}
-                  className={`w-full text-left rounded-[10px] px-3 py-2 transition-all cursor-pointer border ${
+                  className={`w-full text-left rounded-[10px] px-3 py-1.5 md:py-2 transition-all cursor-pointer border ${
                     !optAEligible
                       ? selectedOption4109 === "layby1"
                         ? "bg-[#FEF2F2] border-[#FCA5A5] shadow-[inset_3px_0_0_#DC2626]"
@@ -316,7 +326,7 @@ export function DecisionCard({
                 <button
                   type="button"
                   onClick={() => onSelectOption4109("gear3")}
-                  className={`w-full text-left rounded-[10px] px-3 py-2 transition-all cursor-pointer border ${
+                  className={`w-full text-left rounded-[10px] px-3 py-1.5 md:py-2 transition-all cursor-pointer border ${
                     !optBEligible
                       ? "bg-[#FEF2F2] border-[#FCA5A5]"
                       : selectedOption4109 === "gear3"
@@ -335,8 +345,8 @@ export function DecisionCard({
                       {optBEligible ? `${totalMinB}m total` : "Ineligible"}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px]">
-                    <span className={optBEligible ? "text-[#0F766E] font-medium truncate" : "text-[#B91C1C] truncate"}>
+                  <div className="mt-0.5 flex items-start justify-between gap-2 text-[10.5px]">
+                    <span className={optBEligible ? "text-[#0F766E] font-medium leading-snug" : "text-[#B91C1C] leading-snug"}>
                       {optBEligible
                         ? liveAdvisory?.maneuver_phase === "climbing_gear2" && fanDeltaB === 0
                           ? `Active Gear 2 cooling; ${marginB} °C margin`
@@ -353,7 +363,7 @@ export function DecisionCard({
           })()}
 
           {/* Primary Hold-to-Send Obsidian Pill CTA */}
-          <div className="mt-3">
+          <div className="mt-1.5 md:mt-3">
             <HoldApproveButton
               label={ctaLabel}
               sentLabel={
@@ -381,7 +391,7 @@ export function DecisionCard({
                 <span className="truncate">{dispatchError4109}</span>
               </div>
             ) : (
-              <div className="mt-1.5 text-center text-[11px] text-[#475569]">
+              <div className="mt-1 md:mt-1.5 text-center text-[10.5px] md:text-[11px] text-[#475569]">
                 {advisoryPending4109
                   ? "Waiting for matching Condense ledger receipt..."
                   : advisorySent4109
@@ -389,7 +399,9 @@ export function DecisionCard({
                       ? `Ledger ${liveReceipt4109.work_order_id} (${
                           clientCmdRttMs != null
                             ? `${clientCmdRttMs} ms browser RTT`
-                            : `${liveReceipt4109.e2e_cmd_ms} ms ledger`
+                            : liveReceipt4109.e2e_cmd_ms != null
+                              ? `${liveReceipt4109.e2e_cmd_ms} ms ledger`
+                              : "ledger confirmed"
                         } · ${
                           liveAdvisory?.maneuver_phase === "climbing_gear2" ||
                           liveAdvisory?.maneuver_phase === "approaching_turnout" ||
@@ -407,7 +419,7 @@ export function DecisionCard({
             )}
           </div>
 
-          <div className="mt-2 pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
+          <div className="mt-1 pt-1 md:mt-2 md:pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
             <span className="text-[10.5px] text-[#475569]">
               {liveConnected
                 ? "Simulated fleet · Live Condense Core"
@@ -433,29 +445,37 @@ export function DecisionCard({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h1 className="text-[21px] font-semibold tracking-[-0.025em] leading-[1.15] text-[#0F172A]">
-                {is4088Locked
-                  ? liveAdvisory?.advisory_locked === false
-                    ? "SPN 110 invalid (inhibited)"
-                    : "Advisory locked"
-                  : "Telemetry restored"}
+                {awaitingVehicle
+                  ? recordedActive
+                    ? "Awaiting recorded telemetry"
+                    : "Awaiting live telemetry"
+                  : is4088Locked
+                    ? liveAdvisory?.advisory_locked === false
+                      ? "SPN 110 invalid (inhibited)"
+                      : "Advisory locked"
+                    : "Telemetry restored"}
               </h1>
               <p className="mt-1 text-[11.5px] text-[#334155] leading-snug">
-                {is4088Locked
-                  ? `SPN 110 = 0xFE masked${
-                      liveAdvisory?.signal_quality?.dm1_confirmed
-                        ? " (DM1 FMI 3 corroborated)"
-                        : ""
-                    }. SPN 175 oil backup live.`
-                  : "Valid SPN 110 coolant feed resumed (<1s). Advisory unlocked."}
+                {awaitingVehicle
+                  ? recordedActive
+                    ? "No KA-19-AC-4088 record in the first captured second; advance replay to inspect."
+                    : "Waiting for next KA-19-AC-4088 frame from Condense stream."
+                  : is4088Locked
+                    ? `SPN 110 = 0xFE masked${
+                        liveAdvisory?.signal_quality?.dm1_confirmed
+                          ? " (DM1 FMI 3 corroborated)"
+                          : ""
+                      }. SPN 175 oil backup live.`
+                    : "Valid SPN 110 coolant feed resumed (<1s). Advisory unlocked."}
               </p>
             </div>
             <div className="text-right shrink-0">
               <div
                 className={`text-[24px] font-semibold leading-none tabular-nums ${
-                  is4088Locked ? "text-[#D97706]" : "text-[#0D9488]"
+                  awaitingVehicle ? "text-[#64748B]" : is4088Locked ? "text-[#D97706]" : "text-[#0D9488]"
                 }`}
               >
-                {is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
+                {awaitingVehicle ? "—" : is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
               </div>
               <div className="text-[10px] text-[#475569] mt-0.5">
                 0xFE elapsed
@@ -533,7 +553,7 @@ export function DecisionCard({
             </div>
           </div>
 
-          <div className="mt-2 pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
+          <div className="mt-1 pt-1 md:mt-2 md:pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
             <span className="font-mono-tech text-[10.5px] text-[#475569]">
               To Bay 2: {Math.max(0, 4.45 - vehicle.corridorKm).toFixed(2)} km
             </span>
@@ -553,10 +573,16 @@ export function DecisionCard({
       {!is4109 && !is4088 && (
         <div className="mt-2.5">
           <h1 className="text-[21px] font-semibold tracking-[-0.025em] text-[#0F172A]">
-            Hot-soak suppressed ({Math.round(vehicle.coolantC ?? 105)} °C)
+            {awaitingVehicle
+              ? recordedActive
+                ? "Awaiting recorded telemetry"
+                : "Awaiting live telemetry"
+              : `Hot-soak suppressed (${Math.round(vehicle.coolantC ?? 105)} °C)`}
           </h1>
           <p className="mt-1 text-[11.5px] text-[#334155] leading-snug">
-            Stationary in Neutral at {vehicle.chainageLabel} (0 km/h, {vehicle.gearLabel}, Oil {Math.round(vehicle.oilC)} °C). Legacy ≥104 °C red alarm suppressed (0 work orders).
+            {awaitingVehicle
+              ? "Waiting for next KA-19-AC-4012 frame in the active stream."
+              : `Stationary in Neutral at ${vehicle.chainageLabel} (0 km/h, ${vehicle.gearLabel}, Oil ${Math.round(vehicle.oilC)} °C). Legacy ≥104 °C red alarm suppressed (0 work orders).`}
           </p>
           <div className="mt-3">
             <ThermalChart

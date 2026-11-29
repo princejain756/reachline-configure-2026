@@ -116,10 +116,14 @@ export function HoldApproveButton({
   return (
     <button
       type="button"
-      onPointerDown={startHold}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        startHold();
+      }}
       onPointerUp={stopHold}
       onPointerLeave={stopHold}
       onPointerCancel={stopHold}
+      onBlur={stopHold}
       onKeyDown={(e) => {
         if ((e.key === " " || e.key === "Enter") && !e.repeat) {
           e.preventDefault();

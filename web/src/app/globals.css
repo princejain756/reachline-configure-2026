@@ -74,6 +74,13 @@
   gap: 8px;
 }
 
+@media (max-width: 1023px) {
+  .reachline-map-shell .maplibregl-ctrl-top-right {
+    top: 54px;
+    right: 12px;
+  }
+}
+
 .reachline-map-shell .maplibregl-ctrl-group {
   margin: 0 !important;
   border-radius: 10px !important;

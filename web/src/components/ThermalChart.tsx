@@ -2,8 +2,8 @@
 
 import React from "react";
 import {
+  CORRIDOR_GRADE_ZONES,
   FORECAST_4109,
-  GRADE_SEGMENTS_4109,
   HISTORY_4088,
   Option4109Id,
   VehicleId,
@@ -23,6 +23,7 @@ interface ThermalChartProps {
   coolantC4088?: number | null;
   coolantC4012?: number;
   speedKmh4109?: number;
+  corridorKm4109?: number;
 }
 
 export function ThermalChart({
@@ -37,6 +38,7 @@ export function ThermalChart({
   coolantC4088 = null,
   coolantC4012 = 105,
   speedKmh4109 = 15,
+  corridorKm4109 = 1.45,
 }: ThermalChartProps) {
   if (vehicleId === "4109") {
     return (
@@ -45,6 +47,7 @@ export function ThermalChart({
         onHoverKm={onHoverKm}
         liveForecast={liveForecast}
         speedKmh={speedKmh4109}
+        corridorKm={corridorKm4109}
       />
     );
   }
@@ -72,11 +75,13 @@ function ForecastChart4109({
   onHoverKm,
   liveForecast,
   speedKmh,
+  corridorKm,
 }: {
   selectedOption: Option4109Id;
   onHoverKm: (km: number | null) => void;
   liveForecast?: LiveForecastData | null;
   speedKmh: number;
+  corridorKm: number;
 }) {
   const activeForecast = liveForecast ?? FORECAST_4109;
   const W = 338;
@@ -106,24 +111,54 @@ function ForecastChart4109({
       )
       .join(" ");
 
-  const isLaybyPrimary = selectedOption === "layby1" && !activeForecast.turnoutPassed && activeForecast.layby1PostCool.length > 0;
-  const startTempC = activeForecast.current18Kmh[0]?.tempC ?? 104.2;
-  const laybyTop =
-    activeForecast.layby1Approach[activeForecast.layby1Approach.length - 1];
-  const laybyCool = activeForecast.layby1PostCool[0];
-  const laybyFinal =
-    activeForecast.layby1PostCool[activeForecast.layby1PostCool.length - 1];
-  const breachEnd =
-    activeForecast.current18Kmh[activeForecast.current18Kmh.length - 1];
+  const currentPts = activeForecast.current18Kmh?.length
+    ? activeForecast.current18Kmh
+    : [{ km: 0, tempC: 104.2 }];
+  const gearPts = activeForecast.gear3Alt?.length ? activeForecast.gear3Alt : currentPts;
+  const approachPts = activeForecast.layby1Approach ?? [];
+  const postCoolPts = activeForecast.layby1PostCool ?? [];
+
+  const isLaybyPrimary = selectedOption === "layby1" && !activeForecast.turnoutPassed && postCoolPts.length > 0;
+  const startTempC = currentPts[0]?.tempC ?? 104.2;
+  const laybyTop = approachPts[approachPts.length - 1];
+  const laybyCool = postCoolPts[0];
+  const laybyFinal = postCoolPts[postCoolPts.length - 1];
+  const breachEnd = currentPts[currentPts.length - 1];
   const hasBreach = activeForecast.breachKm !== null && activeForecast.breachEtaSec !== null;
-  const gear3End = activeForecast.gear3Alt[activeForecast.gear3Alt.length - 1];
-  const gear2Peak = Math.max(...activeForecast.gear3Alt.map((p) => p.tempC));
+  const gear3End = gearPts[gearPts.length - 1];
+  const gear2Peak = gearPts.reduce((m, p) => Math.max(m, p.tempC), gearPts[0].tempC);
+  const yLimit110 = yOf(110);
   const breachLabelLeft = breachEnd.km > maxKm * 0.55;
-  const breachLabelY = Math.max(padT + 11, Math.min(H - padB - 20, yOf(breachEnd.tempC) - 5));
+  const breachNearStart = breachEnd.km < maxKm * 0.18;
+  const breachLabelX = breachLabelLeft
+    ? xOf(breachEnd.km) - 7
+    : breachNearStart
+      ? xOf(0) + 54
+      : xOf(breachEnd.km) + 6;
+  const breachLabelY =
+    breachEnd.tempC >= 108.5
+      ? Math.max(padT + 4, yLimit110 - 6)
+      : Math.max(padT + 8, Math.min(H - padB - 20, yOf(breachEnd.tempC) - 6));
   const coolMinStr = activeForecast.cooldownSec != null ? `${(activeForecast.cooldownSec / 60).toFixed(1)}m` : "fast-idle";
+
+  const gradeEndKm = 4.45;
+  const gradeStartKm = Math.max(0.5, Math.min(gradeEndKm - 0.05, corridorKm));
+  const gradeSpanKm = Math.max(0.05, gradeEndKm - gradeStartKm);
+  const clippedGrades = CORRIDOR_GRADE_ZONES.map((z) => {
+    const s = Math.max(z.startKm, gradeStartKm);
+    const e = Math.min(z.endKm, gradeEndKm);
+    if (e <= s) return null;
+    return {
+      key: `${z.startKm}-${z.endKm}`,
+      widthPct: ((e - s) / gradeSpanKm) * 100,
+      label: z.label,
+      tone: z.tone,
+    };
+  }).filter((seg): seg is NonNullable<typeof seg> => seg !== null);
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const relX = ((e.clientX - rect.left) / rect.width) * W;
     if (relX < padL || relX > W - padR) {
       onHoverKm(null);
@@ -210,7 +245,7 @@ function ForecastChart4109({
         {isLaybyPrimary ? (
           <>
             <path
-              d={toPath(activeForecast.gear3Alt)}
+              d={toPath(gearPts)}
               fill="none"
               stroke="#64748B"
               strokeWidth={1.5}
@@ -220,11 +255,15 @@ function ForecastChart4109({
             <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={2.5} fill="#64748B" />
             <text
               x={xOf(maxKm * 0.72)}
-              y={Math.max(padT + 10, yOf(Math.min(108, gear2Peak)) - 3)}
+              y={Math.max(yLimit110 + 13, yOf(Math.min(107, gear2Peak)) - 4)}
               textAnchor="middle"
               fontSize="9"
               fill="#334155"
               fontWeight={500}
+              paintOrder="stroke"
+              stroke="#FFFFFF"
+              strokeWidth={3.5}
+              strokeLinejoin="round"
             >
               Gear 2 ({gear2Peak.toFixed(1)} °C peak)
             </text>
@@ -232,7 +271,7 @@ function ForecastChart4109({
         ) : (
           laybyTop &&
           laybyCool &&
-          activeForecast.layby1PostCool.length > 0 && (
+          postCoolPts.length > 0 && (
             <>
               <line
                 x1={xOf(laybyTop.km)}
@@ -244,7 +283,7 @@ function ForecastChart4109({
                 strokeDasharray="2 2"
               />
               <path
-                d={toPath(activeForecast.layby1PostCool)}
+                d={toPath(postCoolPts)}
                 fill="none"
                 stroke="#94A3B8"
                 strokeWidth={1.35}
@@ -256,7 +295,7 @@ function ForecastChart4109({
 
         {/* Current climbing trajectory */}
         <path
-          d={toPath(activeForecast.current18Kmh)}
+          d={toPath(currentPts)}
           fill="none"
           stroke={hasBreach ? "#DC2626" : "#64748B"}
           strokeWidth={2}
@@ -273,12 +312,16 @@ function ForecastChart4109({
               strokeWidth={1.3}
             />
             <text
-              x={breachLabelLeft ? xOf(breachEnd.km) - 7 : xOf(breachEnd.km) + 6}
+              x={breachLabelX}
               y={breachLabelY}
               textAnchor={breachLabelLeft ? "end" : "start"}
               fontSize="9.5"
               fontWeight={600}
               fill="#B91C1C"
+              paintOrder="stroke"
+              stroke="#FFFFFF"
+              strokeWidth={3.5}
+              strokeLinejoin="round"
             >
               {Math.round(speedKmh)} km/h ({breachEnd.km.toFixed(2)} km)
             </text>
@@ -300,7 +343,7 @@ function ForecastChart4109({
         {isLaybyPrimary && laybyTop && laybyCool && laybyFinal ? (
           <>
             <path
-              d={toPath(activeForecast.layby1Approach)}
+              d={toPath(approachPts)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.8}
@@ -316,7 +359,7 @@ function ForecastChart4109({
               strokeDasharray="2.5 2"
             />
             <path
-              d={toPath(activeForecast.layby1PostCool)}
+              d={toPath(postCoolPts)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.2}
@@ -349,7 +392,7 @@ function ForecastChart4109({
         ) : (
           <>
             <path
-              d={toPath(activeForecast.gear3Alt)}
+              d={toPath(gearPts)}
               fill="none"
               stroke="#0D9488"
               strokeWidth={2.6}
@@ -357,12 +400,16 @@ function ForecastChart4109({
             />
             <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={3.8} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.3} />
             <text
-              x={xOf(maxKm * 0.65)}
-              y={Math.max(padT + 14, yOf(Math.min(108, gear2Peak)) - 4)}
-              textAnchor="middle"
+              x={xOf(maxKm) - 2}
+              y={Math.max(yLimit110 + 13, Math.min(yLimit110 + 17, yOf(gear2Peak) + 10))}
+              textAnchor="end"
               fontSize="9.2"
               fontWeight={600}
               fill="#0F766E"
+              paintOrder="stroke"
+              stroke="#FFFFFF"
+              strokeWidth={3.5}
+              strokeLinejoin="round"
             >
               Gear 2 peak {gear2Peak.toFixed(1)} °C → {Math.round(gear3End.tempC)} °C
             </text>
@@ -373,11 +420,19 @@ function ForecastChart4109({
         <circle cx={xOf(0)} cy={yOf(startTempC)} r={3.8} fill="#0F172A" stroke="#FFFFFF" strokeWidth={1.4} />
         <text
           x={xOf(0) + 5}
-          y={Math.min(H - padB - 14, yOf(startTempC) + 13)}
+          y={
+            startTempC >= 109.0
+              ? Math.max(padT + 4, yLimit110 - 6)
+              : Math.min(H - padB - 14, yOf(startTempC) + 14)
+          }
           className="font-mono-tech"
           fontSize="9.5"
           fontWeight={600}
           fill="#0F172A"
+          paintOrder="stroke"
+          stroke="#FFFFFF"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
         >
           {startTempC.toFixed(1)} °C
         </text>
@@ -427,7 +482,7 @@ function ForecastChart4109({
             marginRight: `${(padR / W) * 100}%`,
           }}
         >
-          {GRADE_SEGMENTS_4109.map((seg, i) => {
+          {clippedGrades.map((seg, i) => {
             const bg =
               seg.tone === "steep"
                 ? "#CBD5E1"
@@ -436,13 +491,14 @@ function ForecastChart4109({
                   : "#F1F5F9";
             return (
               <div
-                key={seg.label}
+                key={seg.key}
+                title={`Grade ${seg.label}`}
                 style={{ width: `${seg.widthPct}%`, backgroundColor: bg }}
-                className={`h-full flex items-center justify-center font-mono-tech text-[9.5px] font-semibold text-[#1E293B] ${
+                className={`h-full flex items-center justify-center font-mono-tech text-[9.5px] font-semibold text-[#1E293B] overflow-hidden ${
                   i > 0 ? "border-l border-[#CBD5E1]" : ""
                 }`}
               >
-                {seg.label}
+                {seg.widthPct >= 11 ? seg.label : null}
               </div>
             );
           })}
