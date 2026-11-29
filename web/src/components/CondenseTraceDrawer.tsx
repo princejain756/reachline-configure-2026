@@ -60,8 +60,17 @@ export function CondenseTraceDrawer({
       }))
     : vehicle.j1939Bytes;
 
+  const rawB1 =
+    hasLiveBytes && liveBytesHex?.[0]
+      ? String(liveBytesHex[0]).toUpperCase().replace(/^0X/, "")
+      : "FE";
+  const maskedByteLabel = `0x${rawB1}`;
+
   const liveOilRounded = (liveAdvisory?.oil_c ?? vehicle.oilC).toFixed(1);
-  const liveFuelRounded = Math.round(liveAdvisory?.fuel_c ?? 62);
+  const liveFuelStr =
+    liveAdvisory?.fuel_c !== null && liveAdvisory?.fuel_c !== undefined
+      ? `${Math.round(liveAdvisory.fuel_c)} °C`
+      : "N/A";
   const liveCoolStr =
     liveAdvisory?.coolant_c !== null && liveAdvisory?.coolant_c !== undefined
       ? `${Math.round(liveAdvisory.coolant_c)} °C`
@@ -71,8 +80,8 @@ export function CondenseTraceDrawer({
 
   const displayCaption = hasLiveBytes
     ? isQuarantined
-      ? `B1=0xFE (masked${dm1Confirmed ? ", DM1 FMI 3" : ""}) | Fuel ${liveFuelRounded} °C | Oil ${liveOilRounded} °C`
-      : `SPN 110: ${liveCoolStr} | Fuel: ${liveFuelRounded} °C | Oil: ${liveOilRounded} °C`
+      ? `B1=${maskedByteLabel} (masked${dm1Confirmed ? ", DM1 FMI 3" : ""}) | Fuel ${liveFuelStr} | Oil ${liveOilRounded} °C`
+      : `SPN 110: ${liveCoolStr} | Fuel: ${liveFuelStr} | Oil: ${liveOilRounded} °C`
     : vehicle.j1939Caption;
 
   const evTimeLabel = liveAdvisory?.event_time_ms ? `${formatIstMs(liveAdvisory.event_time_ms)} IST` : "";
@@ -109,7 +118,7 @@ export function CondenseTraceDrawer({
           </span>
           {isQuarantined && (
             <span className="font-mono-tech text-[10.5px] font-semibold text-[#B91C1C]">
-              SPN 110 = 0xFE {dm1Confirmed ? "· DM1 FMI 3" : ""}
+              SPN 110 = {maskedByteLabel} {dm1Confirmed ? "· DM1 FMI 3" : ""}
             </span>
           )}
         </div>

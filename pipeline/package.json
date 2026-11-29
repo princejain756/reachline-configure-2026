@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "setup-topics": "node scripts/setup-topics.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "validate": "node scripts/validate-matrix.mjs"
   },
   "dependencies": {
     "kafkajs": "^2.2.4"

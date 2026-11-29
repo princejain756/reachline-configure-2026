@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 
 import { createSimState, applySimCommand, applyLedgerReceipt, buildTickRecords, encodeJ1939Gateway, stepTruckPlant } from "../apps/reachline-sim/logic.js";
 import { createGateState, decodeJ1939Frames, evaluateRawMessage, commitEventId } from "../apps/reachline-gate/logic.js";
-import { createReachStore, evaluateThermalReach, forwardIntegratePolicies } from "../apps/reachline-reach/logic.js";
+import { createReachStore, evaluateThermalReach, forwardIntegratePolicies, SAFETY_MARGIN_C } from "../apps/reachline-reach/logic.js";
 import { createLedgerStore, hydrateLedgerRecord, updateLatestAdvisory, evaluateDispatchCommand, commitLedgerEvaluation, processDispatchCommand } from "../apps/reachline-ledger/logic.js";
+import { runSafetySweep, runDefaultReplay240 } from "../scripts/validate-matrix.mjs";
 
 test("Independent golden SAE J1939 vectors: 0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A, 2-bit DM1 lamps, honest DM1 corroboration", () => {
   // Independent hand-built SAE J1939-71/73 golden vector (NOT created by encodeJ1939Gateway):
@@ -103,9 +104,10 @@ test("Authoritative forecast & ledger eligibility: rejects passed turnout, infea
   assert.equal(passed.options[1].eligible, true);
   assert.equal(passed.recommended_option_id, "gear3");
 
-  // Case 3: Too hot before turnout (108.8 C at 1.45 km, fouled rad 0.62) -> Option A peaks >= 110 C (ineligible, negative marginSec!), Option B eligible
+  // Case 3: Too hot before turnout (107.8 C at 1.45 km, fouled rad 0.62) -> Option A peaks >= 110 C (ineligible, negative marginSec!),
+  // while Option B peaks at 108.1 C (< 108.5 C safety guard band) -> eligible & recommended = gear3
   const tooLateForA = forwardIntegratePolicies({
-    startKm: 1.45, startCoolantC: 108.8, speedKmh: 15.0, gearNum: 3, ambientC: 31.5, massEstKg: 39_200, uaScaleEst: 0.62, observedFanPct: 80,
+    startKm: 1.45, startCoolantC: 107.8, speedKmh: 15.0, gearNum: 3, ambientC: 31.5, massEstKg: 39_200, uaScaleEst: 0.62, observedFanPct: 80,
   });
   assert.equal(tooLateForA.baseline_outcome, "breaches_derate");
   assert.ok(tooLateForA.marginSec < 0, `Expected negative turnout margin, got ${tooLateForA.marginSec}`);
@@ -198,7 +200,7 @@ test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order
     }
   }
 
-  // At t=30s in default 39.2 t / 0.70 rad scenario:
+  // At t=30s in default 39.2 t / 0.68 rad scenario:
   // 1. All 3 trip naive legacy >=104 C alarm; REACHLINE produces 3 distinct outcomes!
   assert.equal(last4109.legacy_comparison.legacy_alarm_tripped, true);
   assert.equal(last4088.legacy_comparison.legacy_alarm_tripped, true);
@@ -206,8 +208,11 @@ test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order
   assert.equal(last4109.status_kind, "critical");
   assert.equal(last4088.advisory_locked, true);
   assert.equal(last4012.advisory_suppressed, true);
-  assert.equal(last4109.forecast.options[0].eligible, true, "Option A should be eligible early in climb");
+  // Default Option A predicts ~108.6 C peak, which now fails the 1.5 C safety guard band (< 108.5 C), while Option B (~105.2 C) is eligible & recommended.
+  assert.equal(last4109.forecast.options[0].eligible, false, "Option A (~108.6 C) must fail 1.5 C safety margin (< 108.5 C)");
+  assert.match(last4109.forecast.options[0].ineligible_reason, /safety margin/);
   assert.equal(last4109.forecast.options[1].eligible, true, "Option B should be eligible");
+  assert.equal(last4109.forecast.recommended_option_id, "gear3");
 
   // 2. Observer converged close to true hidden plant (39.2 t, 0.70 rad) strictly from quantized CAN bytes!
   assert.ok(Math.abs(last4109.observer_state.mass_est_t - 39.2) < 1.5, `Mass est ${last4109.observer_state.mass_est_t}t out of range`);
@@ -229,6 +234,8 @@ test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order
   assert.equal(ooo.advisory.advisory_locked, true);
   assert.equal(ooo.advisory.signal_quality.spn110, "error_indicator", "Out-of-order frame must not overwrite latest signal_quality");
   assert.equal(ooo.advisory.observer_state.reordered_frames, 1);
+  assert.equal(ooo.advisory.event_id, last4088.event_id, "Out-of-order frame must preserve latest in-order event_id");
+  assert.equal(ooo.advisory.kafka_trace.norm_offset, last4088.kafka_trace.norm_offset, "Out-of-order frame must preserve latest norm_offset");
 
   // 4. Approve Option B (Gear 2) -> ledger dispatches -> C1 applies only matching run_id -> truck shifts to Gear 2, cools, and finishes episode without premature 240s reset!
   const rec = processDispatchCommand(
@@ -245,4 +252,67 @@ test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order
   }
   assert.equal(sim.trucks["4109"].gear_num, 2);
   assert.ok(sim.trucks["4109"].coolant_c < startTemp, "4109 should cool after Gear 2 downshift");
+});
+
+test("Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and 240s replay gates", () => {
+  // 1. Start temperature >= 110 C triggers immediate baseline breach at km 0 / s 0 and non-bay critical status
+  const atLimit = forwardIntegratePolicies({
+    startKm: 2.30, startCoolantC: 110.2, speedKmh: 9.0, gearNum: 3, ambientC: 31.5, massEstKg: 39_200, uaScaleEst: 0.70, observedFanPct: 80,
+  });
+  assert.equal(atLimit.baseline_outcome, "breaches_derate");
+  assert.equal(atLimit.breachKm, 0);
+  assert.equal(atLimit.breachEtaSec, 0);
+
+  const reachAtLimit = createReachStore();
+  const simAtLimit = createSimState("run_at_limit");
+  simAtLimit.trucks["4109"].coolant_c = 110.0;
+  simAtLimit.trucks["4109"].corridor_km = 2.30;
+  const gLimit = createGateState();
+  const recLimit = buildTickRecords(simAtLimit, 1795900001000).find((r) => r.key === "4109");
+  const normLimit = evaluateRawMessage(recLimit.value, { partition: 0, offset: "1" }, gLimit, 1795900001005).norm;
+  const advLimit = evaluateThermalReach(normLimit, { partition: 0, offset: "1" }, reachAtLimit, 1795900001010).advisory;
+  assert.equal(advLimit.status_kind, "critical");
+
+  // 2. Guard band (< 108.5 C) and lower-peak recommendation preference
+  assert.equal(SAFETY_MARGIN_C, 1.5);
+  const bothCool = forwardIntegratePolicies({
+    startKm: 1.45, startCoolantC: 105.0, speedKmh: 15.0, gearNum: 3, ambientC: 31.5, massEstKg: 36_000, uaScaleEst: 0.68, observedFanPct: 78,
+  });
+  if (bothCool.options[0].eligible && bothCool.options[1].eligible) {
+    assert.ok(bothCool.options[1].whole_maneuver_peak_c < bothCool.options[0].whole_maneuver_peak_c - 0.3);
+    assert.equal(bothCool.recommended_option_id, "gear3", "Lower-peak option B must win over tighter turnout option A");
+  }
+
+  // 3. 42 t / 0.59 rad counterexample: Option A MUST NOT be dispatched by C4
+  const simCe = createSimState("run_42t_059");
+  simCe.trucks["4109"].trueMassKg = 42_000;
+  simCe.trucks["4109"].radiatorHealth = 0.59;
+  const gateCe = createGateState();
+  const reachCe = createReachStore();
+  const ledgerCe = createLedgerStore();
+  let t = 1795900000000;
+  let advCe = null;
+  for (let s = 1; s <= 30; s++) {
+    t += 1000;
+    const rec = buildTickRecords(simCe, t).find((r) => r.key === "4109");
+    const ev = evaluateRawMessage(rec.value, { partition: 0, offset: String(s) }, gateCe, t + 5);
+    if (ev.eventIdToCommit) commitEventId(gateCe, ev.eventIdToCommit);
+    if (ev.norm) {
+      const r = evaluateThermalReach(ev.norm, { partition: 0, offset: String(s) }, reachCe, t + 10);
+      if (r.advisory) advCe = r.advisory;
+    }
+  }
+  updateLatestAdvisory(ledgerCe, advCe);
+  const ceA = evaluateDispatchCommand({ type: "approve_advisory", vehicle_id: "4109", option_id: "layby1", run_id: simCe.runId, idempotency_key: "ce_a" }, ledgerCe, t + 20);
+  assert.notEqual(ceA.receipt.status, "dispatched", "42t/0.59 counterexample Option A must not dispatch");
+
+  // 4. Full 210-case sweep has 0 false-safe dispatches
+  const sweep = runSafetySweep();
+  assert.equal(sweep.falseSafeCount, 0, `Expected 0 false-safe dispatches, got ${JSON.stringify(sweep.falseSafe)}`);
+
+  // 5. Default 240s unattended replay has <= 4 status/headline changes, 0 green ticks >= 108.5 C, and >= 30s critical Gear 2 demo window
+  const replay = runDefaultReplay240();
+  assert.ok(replay.statusHeadlineChanges <= 4, `Expected <= 4 status changes, got ${replay.statusHeadlineChanges}`);
+  assert.equal(replay.greenAtOrAbove108_5, 0, `Expected 0 green ticks >= 108.5 C, got ${replay.greenAtOrAbove108_5}`);
+  assert.ok(replay.gear2DemoWindow[2] >= 30, `Expected >= 30s Gear 2 demo window, got ${JSON.stringify(replay.gear2DemoWindow)}`);
 });

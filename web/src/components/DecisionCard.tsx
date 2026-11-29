@@ -79,6 +79,7 @@ export function DecisionCard({
   const optAEligible = liveOptA ? liveOptA.eligible : true;
   const optBEligible = liveOptB ? liveOptB.eligible : true;
   const selectedOptEligible = selectedOption4109 === "layby1" ? optAEligible : optBEligible;
+  const isCritical = (liveAdvisory?.status_kind ?? vehicle.statusKind) === "critical";
   const selectedOptReason =
     selectedOption4109 === "layby1"
       ? liveOptA?.ineligible_reason
@@ -108,14 +109,16 @@ export function DecisionCard({
   const turnoutDistKm = forecast?.turnoutDistKm ?? Math.max(0, 2.05 - vehicle.corridorKm);
   const hasBreach = forecast ? forecast.breachEtaSec !== null : true;
 
-  const ctaDisabled = !liveConnected || !selectedOptEligible || advisoryPending4109;
+  const ctaDisabled = !liveConnected || !isCritical || !selectedOptEligible || advisoryPending4109;
   const ctaDisabledBadge = !liveConnected
     ? recordedActive
       ? "Read-only"
       : "Offline"
-    : !selectedOptEligible
-      ? "Ineligible"
-      : "Pending";
+    : !isCritical
+      ? "Nominal"
+      : !selectedOptEligible
+        ? "Ineligible"
+        : "Pending";
 
   const ctaLabel = !liveConnected
     ? recordedActive
@@ -123,11 +126,13 @@ export function DecisionCard({
       : "Condense Live Required to Dispatch"
     : advisoryPending4109
       ? "Awaiting Condense Ledger..."
-      : !selectedOptEligible
-        ? selectedOption4109 === "layby1"
-          ? "Turnout Ineligible (Select Gear 2)"
-          : "Withhold Dispatch (No Safe Reach)"
-        : activeOptionMeta.ctaLabel;
+      : !isCritical
+        ? "Standby (Critical Thermal Required)"
+        : !selectedOptEligible
+          ? selectedOption4109 === "layby1"
+            ? "Turnout Ineligible (Select Gear 2)"
+            : "Withhold Dispatch (No Safe Reach)"
+          : activeOptionMeta.ctaLabel;
 
   return (
     <aside className="absolute top-5 left-5 w-[382px] max-w-[calc(100vw-40px)] rounded-[18px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card px-5 py-4 z-20 select-none">
@@ -290,8 +295,8 @@ export function DecisionCard({
                       {optAEligible && totalMinA != null ? `${totalMinA}m total` : "Ineligible"}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between gap-2 text-[10.5px] text-[#334155]">
-                    <span className="truncate">
+                  <div className="mt-0.5 flex items-start justify-between gap-2 text-[10.5px] text-[#334155]">
+                    <span className="leading-snug">
                       {optAEligible
                         ? "Approach + fast-idle (1,150 rpm -> 90 °C) + resume"
                         : liveOptA?.ineligible_reason || "Exceeds 110 °C limit before turnout"}
@@ -381,9 +386,11 @@ export function DecisionCard({
                     ? liveReceipt4109?.work_order_id
                       ? `Ledger ${liveReceipt4109.work_order_id} (${clientCmdRttMs ?? liveReceipt4109.e2e_cmd_ms} ms RTT · sim cab ACK)`
                       : `Active work order ${liveAdvisory?.approved_work_order_id || ""}`
-                    : !selectedOptEligible && selectedOptReason
-                      ? `Blocked fail-closed: ${selectedOptReason}`
-                      : "Dispatcher console -> voice cab advisory (no ECU actuation)"}
+                    : !isCritical
+                      ? "Standby: dispatch unlocks only during critical climb"
+                      : !selectedOptEligible && selectedOptReason
+                        ? `Blocked fail-closed: ${selectedOptReason}`
+                        : "Dispatcher console -> voice cab advisory (no ECU actuation)"}
               </div>
             )}
           </div>

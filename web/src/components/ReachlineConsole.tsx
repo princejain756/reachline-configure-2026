@@ -123,6 +123,7 @@ export function ReachlineConsole() {
   const [truck4088Reconnected, setTruck4088Reconnected] = useState(false);
   const cmdStartPerfRef = useRef<number | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
+  const advisoryPendingRef = useRef(false);
   const pendingTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const [traceOpen, setTraceOpen] = useState(false);
@@ -156,6 +157,7 @@ export function ReachlineConsole() {
     if (pendingKey && rec.idempotency_key && rec.idempotency_key === pendingKey) {
       clearPendingTimer();
       pendingKeyRef.current = null;
+      advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       if (rec.status === "dispatched" || rec.status === "deduplicated") {
         setAdvisorySent4109(true);
@@ -188,8 +190,10 @@ export function ReachlineConsole() {
   // Live SSE subscription + automatic /api/state polling reconciliation
   useEffect(() => {
     if (!bridgeUrl) return;
+    let unmounted = false;
     let es: EventSource | null = null;
     let pollTimer: number | null = null;
+    let reconnectTimer: number | null = null;
     let lastEventAt = 0;
 
     const applySnapshot = (data: {
@@ -203,6 +207,7 @@ export function ReachlineConsole() {
         // Fresh scenario run started -> clear stale pending/sent/error UI state cleanly
         clearPendingTimer();
         pendingKeyRef.current = null;
+        advisoryPendingRef.current = false;
         setAdvisoryPending4109(false);
         setDispatchError4109(null);
         setUserPinnedOption(false);
@@ -223,9 +228,10 @@ export function ReachlineConsole() {
       if (v4109) {
         const hasWo = Boolean(v4109.approved_work_order_id);
         setAdvisorySent4109(hasWo);
-        if (hasWo && advisoryPending4109) {
+        if (hasWo && advisoryPendingRef.current) {
           clearPendingTimer();
           pendingKeyRef.current = null;
+          advisoryPendingRef.current = false;
           setAdvisoryPending4109(false);
         }
       }
@@ -245,7 +251,11 @@ export function ReachlineConsole() {
     const fetchStateOnce = async () => {
       try {
         const res = await fetch(`${bridgeUrl}/api/state`, { cache: "no-store" });
-        if (res.ok) applySnapshot(await res.json());
+        if (res.ok) {
+          applySnapshot(await res.json());
+        } else {
+          setLive((prev) => ({ ...prev, connected: false }));
+        }
       } catch {
         setLive((prev) => ({ ...prev, connected: false }));
       }
@@ -253,16 +263,23 @@ export function ReachlineConsole() {
 
     void fetchStateOnce();
 
-    try {
-      es = new EventSource(`${bridgeUrl}/api/stream`);
-      es.addEventListener("snapshot", (ev) => {
+    const connectStream = () => {
+      if (unmounted) return;
+      if (es) {
+        es.close();
+        es = null;
+      }
+      try {
+        const stream = new EventSource(`${bridgeUrl}/api/stream`);
+        es = stream;
+      stream.addEventListener("snapshot", (ev) => {
         try {
           applySnapshot(JSON.parse((ev as MessageEvent).data));
         } catch {
           // ignore
         }
       });
-      es.addEventListener("advisory", (ev) => {
+      stream.addEventListener("advisory", (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data);
           const v = data.vehicle as LiveVehicleAdvisory;
@@ -271,6 +288,7 @@ export function ReachlineConsole() {
           if (v.vehicle_id === "4109" && v.run_id && activeRunIdRef.current && v.run_id !== activeRunIdRef.current) {
             clearPendingTimer();
             pendingKeyRef.current = null;
+            advisoryPendingRef.current = false;
             setAdvisoryPending4109(false);
             setDispatchError4109(null);
             setUserPinnedOption(false);
@@ -293,6 +311,7 @@ export function ReachlineConsole() {
             if (hasWo) {
               clearPendingTimer();
               pendingKeyRef.current = null;
+              advisoryPendingRef.current = false;
               setAdvisoryPending4109(false);
             }
           }
@@ -308,7 +327,7 @@ export function ReachlineConsole() {
           // ignore
         }
       });
-      es.addEventListener("dlq", (ev) => {
+      stream.addEventListener("dlq", (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data);
           lastEventAt = Date.now();
@@ -320,7 +339,7 @@ export function ReachlineConsole() {
           // ignore
         }
       });
-      es.addEventListener("receipt", (ev) => {
+      stream.addEventListener("receipt", (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data);
           const rec = data.receipt as LiveReceipt;
@@ -336,25 +355,39 @@ export function ReachlineConsole() {
           // ignore
         }
       });
-      es.onerror = () => {
+      stream.onerror = () => {
         if (Date.now() - lastEventAt > 6000) {
           setLive((prev) => ({ ...prev, connected: false }));
         }
+        if (!unmounted && stream.readyState === EventSource.CLOSED && reconnectTimer === null) {
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connectStream();
+          }, 3000);
+        }
       };
-    } catch {
-      // Fallback cleanly to polling / recorded playback
-    }
+      } catch {
+        // Fallback cleanly to polling / recorded playback
+      }
+    };
+
+    connectStream();
 
     pollTimer = window.setInterval(() => {
+      if (!unmounted && (!es || es.readyState === EventSource.CLOSED) && reconnectTimer === null) {
+        connectStream();
+      }
       if (Date.now() - lastEventAt > 2500 || pendingKeyRef.current) {
         void fetchStateOnce();
       }
     }, 1200);
 
     return () => {
+      unmounted = true;
       clearPendingTimer();
       if (es) es.close();
       if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
     };
   }, [bridgeUrl]);
 
@@ -476,6 +509,7 @@ export function ReachlineConsole() {
     const key = `4109:${runId || "live"}:${selectedOption4109}:${Date.now()}`;
     pendingKeyRef.current = key;
     cmdStartPerfRef.current = performance.now();
+    advisoryPendingRef.current = true;
     setAdvisoryPending4109(true);
     setDispatchError4109(null);
 
@@ -483,6 +517,7 @@ export function ReachlineConsole() {
     pendingTimeoutRef.current = window.setTimeout(() => {
       if (pendingKeyRef.current === key) {
         pendingKeyRef.current = null;
+        advisoryPendingRef.current = false;
         setAdvisoryPending4109(false);
         setDispatchError4109("Timeout (8s) awaiting matching Condense ledger receipt");
       }
@@ -497,6 +532,7 @@ export function ReachlineConsole() {
     }).catch((err) => {
       clearPendingTimer();
       pendingKeyRef.current = null;
+      advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       setDispatchError4109(`Command failed: ${err instanceof Error ? err.message : "network error"}`);
     });
@@ -534,6 +570,7 @@ export function ReachlineConsole() {
     if (bridgeUrl && live.connected) {
       clearPendingTimer();
       pendingKeyRef.current = null;
+      advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       setAdvisorySent4109(false);
       setDispatchError4109(null);
@@ -599,7 +636,7 @@ export function ReachlineConsole() {
           NH-75 Shiradi Ghat
         </span>
         <span className="font-mono-tech text-[11px] text-[#475569]">
-          542 → 740 m
+          542 → 744 m
         </span>
         <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden />
         <span className="inline-flex items-center gap-1.5 text-[11px] text-[#334155] tabular-nums">

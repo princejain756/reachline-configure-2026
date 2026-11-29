@@ -3,6 +3,7 @@
 // 61s event-time watermark reorder buffer, pure event-time 15s lock SLA, and strict out-of-order isolation.
 
 export const DERATE_LIMIT_C = 110.0;
+export const SAFETY_MARGIN_C = 1.5;
 export const COOLDOWN_TARGET_C = 90.0;
 export const LOCK_SLA_SECONDS = 15;
 export const WINDOW_MS = 61_000;
@@ -134,18 +135,23 @@ export function forwardIntegratePolicies({
   let breachKm = null;
   let breachSec = null;
   let holdPeak = startCoolantC;
-  for (let s = 1; s <= 1500 && k1 < BAY2_KM; s++) {
-    const r = solvePolicyStep(k1, t1, curSpeed, curGear, massEstKg, uaScaleEst, ambientC, false);
-    k1 = r.nextKm;
-    t1 = r.nextTemp;
-    holdPeak = Math.max(holdPeak, t1);
-    const relKm = Number((k1 - startKm).toFixed(2));
-    if (s % 25 === 0) currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
-    if (breachKm === null && t1 >= DERATE_LIMIT_C) {
-      breachKm = relKm;
-      breachSec = s;
-      currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
-      break;
+  if (startCoolantC >= DERATE_LIMIT_C) {
+    breachKm = 0;
+    breachSec = 0;
+  } else {
+    for (let s = 1; s <= 1500 && k1 < BAY2_KM; s++) {
+      const r = solvePolicyStep(k1, t1, curSpeed, curGear, massEstKg, uaScaleEst, ambientC, false);
+      k1 = r.nextKm;
+      t1 = r.nextTemp;
+      holdPeak = Math.max(holdPeak, t1);
+      const relKm = Number((k1 - startKm).toFixed(2));
+      if (s % 25 === 0) currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
+      if (breachKm === null && t1 >= DERATE_LIMIT_C) {
+        breachKm = relKm;
+        breachSec = s;
+        currentPts.push({ km: relKm, tempC: Number(t1.toFixed(1)) });
+        break;
+      }
     }
   }
   const baselineOutcome =
@@ -186,6 +192,7 @@ export function forwardIntegratePolicies({
         laybyApproach.push({ km: Number((k2 - startKm).toFixed(2)), tempC: Number(t2.toFixed(1)) });
       }
     }
+    const reachedTurnoutA = k2 >= TURNOUT_KM - 0.01;
     laybyApproach.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(t2.toFixed(1)) });
 
     // Fast-idle cooldown at Ghat Turnout down to 90.0 C (matches C1 COOLDOWN_TARGET_C!)
@@ -195,6 +202,7 @@ export function forwardIntegratePolicies({
       const r = solvePolicyStep(TURNOUT_KM, tCool, 0, 0, massEstKg, uaScaleEst, ambientC, true);
       tCool = r.nextTemp;
     }
+    const cooledAtTurnoutA = tCool <= COOLDOWN_TARGET_C + 0.05;
 
     // Resume climb from Ghat Turnout to Sakleshpur Bay in Gear 2 @ 11.5 km/h
     laybyPostCool.push({ km: Number(remToTurnout.toFixed(2)), tempC: Number(tCool.toFixed(1)) });
@@ -218,9 +226,18 @@ export function forwardIntegratePolicies({
     if (!reachesTurnoutBeforeAckPassed) {
       optAEligible = false;
       optAIneligibleReason = `Too close to turnout (${approachSec}s < ${ACK_DELAY_SEC}s cab ACK delay)`;
+    } else if (!reachedTurnoutA) {
+      optAEligible = false;
+      optAIneligibleReason = "Rollout did not reach Ghat Turnout within horizon";
+    } else if (!cooledAtTurnoutA) {
+      optAEligible = false;
+      optAIneligibleReason = "Cooldown to 90 C not reached within 30 min";
     } else if (wholePeakA >= DERATE_LIMIT_C) {
       optAEligible = false;
       optAIneligibleReason = `Approach peaks at ${wholePeakA.toFixed(1)} C (>= 110 C derate limit)`;
+    } else if (wholePeakA >= DERATE_LIMIT_C - SAFETY_MARGIN_C) {
+      optAEligible = false;
+      optAIneligibleReason = `Peak ${wholePeakA.toFixed(1)} C is within ${SAFETY_MARGIN_C.toFixed(1)} C safety margin of 110 C`;
     } else if (!reachesBayA) {
       optAEligible = false;
       optAIneligibleReason = "Rollout did not reach Sakleshpur Bay within horizon";
@@ -268,6 +285,9 @@ export function forwardIntegratePolicies({
   if (wholePeakB >= DERATE_LIMIT_C) {
     optBEligible = false;
     optBIneligibleReason = `Gear 2 climb peaks at ${wholePeakB.toFixed(1)} C (>= 110 C derate limit)`;
+  } else if (wholePeakB >= DERATE_LIMIT_C - SAFETY_MARGIN_C) {
+    optBEligible = false;
+    optBIneligibleReason = `Peak ${wholePeakB.toFixed(1)} C is within ${SAFETY_MARGIN_C.toFixed(1)} C safety margin of 110 C`;
   } else if (!reachesBayB) {
     optBEligible = false;
     optBIneligibleReason = "Gear 2 rollout did not reach Sakleshpur Bay within horizon";
@@ -284,7 +304,19 @@ export function forwardIntegratePolicies({
       ? breachSec - turnoutEtaSec
       : null;
 
-  const recommendedOptionId = optAEligible ? "layby1" : optBEligible ? "gear3" : null;
+  let recommendedOptionId = null;
+  if (optAEligible && optBEligible) {
+    if (Math.abs(wholePeakA - wholePeakB) <= 0.3) {
+      const durA = approachSec + coolSec + postSec;
+      recommendedOptionId = sec3 <= durA ? "gear3" : "layby1";
+    } else {
+      recommendedOptionId = wholePeakA < wholePeakB ? "layby1" : "gear3";
+    }
+  } else if (optAEligible) {
+    recommendedOptionId = "layby1";
+  } else if (optBEligible) {
+    recommendedOptionId = "gear3";
+  }
 
   return {
     baseline_outcome: baselineOutcome,
@@ -395,12 +427,27 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       recoveredBurstCount: 0,
       historyWindow: [], // Strictly sorted by event_time_ms
       rlsWindow: [],     // Energy-integral samples to defeat 1 C/bit SPN 110 quantization noise
+      criticalLatched: false,
       latestLivePos: norm.gps,
       latestLiveJ1939: norm.j1939,
       latestLiveEnrichment: norm.enrichment,
       latestLiveQuality: norm.signal_quality,
       latestLiveMeta: norm.scenario_meta || {},
       latestGateMetrics: norm.gate_metrics || {},
+      latestLiveIds: {
+        event_id: norm.event_id,
+        trace_id: norm.trace_id,
+        seq: norm.seq,
+        t_sim_ms: norm.t_sim_ms,
+        t_click_ms: norm.t_click_ms || null,
+        t_gate_ms: norm.t_gate_ms,
+        raw_partition: norm.raw_partition,
+        raw_offset: norm.raw_offset,
+        norm_partition: kafkaMeta.partition,
+        norm_offset: kafkaMeta.offset,
+      },
+      lastReachLatencyMs: Math.max(0, nowMs - Number(norm.t_gate_ms || nowMs)),
+      lastPipelineE2eMs: Math.max(0, nowMs - Number(norm.t_sim_ms || nowMs)),
     };
     store.vehicles.set(vid, vState);
   }
@@ -437,6 +484,20 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
     vState.latestLiveQuality = norm.signal_quality;
     vState.latestLiveMeta = norm.scenario_meta || {};
     vState.latestGateMetrics = norm.gate_metrics || {};
+    vState.latestLiveIds = {
+      event_id: norm.event_id,
+      trace_id: norm.trace_id,
+      seq: norm.seq,
+      t_sim_ms: norm.t_sim_ms,
+      t_click_ms: norm.t_click_ms || null,
+      t_gate_ms: norm.t_gate_ms,
+      raw_partition: norm.raw_partition,
+      raw_offset: norm.raw_offset,
+      norm_partition: kafkaMeta.partition,
+      norm_offset: kafkaMeta.offset,
+    };
+    vState.lastReachLatencyMs = Math.max(0, nowMs - Number(norm.t_gate_ms || nowMs));
+    vState.lastPipelineE2eMs = Math.max(0, nowMs - Number(norm.t_sim_ms || nowMs));
   }
   if (norm.replayed) {
     vState.recoveredBurstCount += 1;
@@ -540,6 +601,10 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
   const isParked = Number(livePos.speed_kmh) === 0 && liveJ1939.gear_num === 0 && Boolean(liveEnrich?.in_bay_geofence);
   const advisoryLocked = Boolean(liveJ1939.spn110_masked && vState.maskedStreakSec >= LOCK_SLA_SECONDS);
   const maneuverPhase = liveMeta.maneuver_phase || "climbing_g3";
+  const dm1RedLampOn = Boolean(liveJ1939.dm1?.redLamp);
+  if (maneuverPhase !== "climbing_g3" || (liveJ1939.coolant_c !== null && liveJ1939.coolant_c < 104)) {
+    vState.criticalLatched = false;
+  }
 
   const naiveCoolantC = liveQuality?.naive_legacy_coolant_c ?? (liveJ1939.coolant_c ?? 0);
   const legacyAlarmTripped = naiveCoolantC >= 104;
@@ -591,18 +656,28 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       uaScaleEst: vState.uaScaleEst,
       observedFanPct: liveJ1939.fan_pct ?? 78,
     });
-    if (forecast.baseline_outcome === "reaches_bay_below_limit") {
+    if (forecast.baseline_outcome !== "reaches_bay_below_limit") {
+      vState.criticalLatched = true;
+    }
+    const mustStayCritical =
+      vState.criticalLatched ||
+      Number(liveJ1939.coolant_c) >= DERATE_LIMIT_C - SAFETY_MARGIN_C ||
+      dm1RedLampOn;
+    if (!mustStayCritical && forecast.baseline_outcome === "reaches_bay_below_limit") {
       statusKind = "bay";
       headline = "Reaches Sakleshpur below 110 C limit";
-    } else if (forecast.recommended_option_id === "layby1") {
-      statusKind = "critical";
-      headline = "Pull off at Ghat Turnout";
-    } else if (forecast.recommended_option_id === "gear3") {
-      statusKind = "critical";
-      headline = "Downshift Gear 2 to Sakleshpur";
     } else {
       statusKind = "critical";
-      headline = "No safe reach option - withhold dispatch";
+      vState.criticalLatched = true;
+      if (forecast.recommended_option_id === "layby1") {
+        headline = "Pull off at Ghat Turnout";
+      } else if (forecast.recommended_option_id === "gear3") {
+        headline = "Downshift Gear 2 to Sakleshpur";
+      } else if (Number(liveJ1939.coolant_c) >= DERATE_LIMIT_C) {
+        headline = "Derating now - no safe reach option, withhold dispatch";
+      } else {
+        headline = "No safe reach option - withhold dispatch";
+      }
     }
   } else {
     statusKind = "bay";
@@ -610,6 +685,18 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
   }
 
   const residualC = vState.residualCount > 0 ? Number(Math.sqrt(vState.residualSqSum / vState.residualCount).toFixed(2)) : null;
+  const liveIds = isOutOfOrder ? vState.latestLiveIds : {
+    event_id: norm.event_id,
+    trace_id: norm.trace_id,
+    seq: norm.seq,
+    t_sim_ms: norm.t_sim_ms,
+    t_click_ms: norm.t_click_ms || null,
+    t_gate_ms: norm.t_gate_ms,
+    raw_partition: norm.raw_partition,
+    raw_offset: norm.raw_offset,
+    norm_partition: kafkaMeta.partition,
+    norm_offset: kafkaMeta.offset,
+  };
 
   return {
     lateDlq: null,
@@ -617,21 +704,21 @@ export function evaluateThermalReach(norm, kafkaMeta, store, nowMs = Date.now())
       schema_version: "reachline.advisory.v2",
       synthetic: true,
       run_id: vState.runId,
-      event_id: norm.event_id,
-      trace_id: norm.trace_id,
-      seq: norm.seq,
+      event_id: liveIds.event_id,
+      trace_id: liveIds.trace_id,
+      seq: liveIds.seq,
       event_time_ms: vState.maxEventTimeMs,
-      t_sim_ms: norm.t_sim_ms,
-      t_click_ms: norm.t_click_ms || null,
-      t_gate_ms: norm.t_gate_ms,
+      t_sim_ms: liveIds.t_sim_ms,
+      t_click_ms: liveIds.t_click_ms || null,
+      t_gate_ms: liveIds.t_gate_ms,
       t_reach_ms: nowMs,
-      reach_latency_ms: Math.max(0, nowMs - Number(norm.t_gate_ms || nowMs)),
-      pipeline_e2e_ms: Math.max(0, nowMs - Number(norm.t_sim_ms || nowMs)),
+      reach_latency_ms: vState.lastReachLatencyMs,
+      pipeline_e2e_ms: vState.lastPipelineE2eMs,
       kafka_trace: {
-        raw_partition: norm.raw_partition,
-        raw_offset: norm.raw_offset,
-        norm_partition: kafkaMeta.partition,
-        norm_offset: kafkaMeta.offset,
+        raw_partition: liveIds.raw_partition,
+        raw_offset: liveIds.raw_offset,
+        norm_partition: liveIds.norm_partition,
+        norm_offset: liveIds.norm_offset,
       },
       vehicle_id: vid,
       plate: norm.plate,

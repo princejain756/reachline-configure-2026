@@ -28,6 +28,8 @@ export function HoldApproveButton({
   const rafRef = useRef<number | null>(null);
   const startRef = useRef<number | null>(null);
   const completedRef = useRef(false);
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
 
   const stopHold = useCallback(() => {
     if (rafRef.current !== null) {
@@ -46,7 +48,10 @@ export function HoldApproveButton({
     startRef.current = performance.now();
 
     const tick = (now: number) => {
-      if (startRef.current === null) return;
+      if (startRef.current === null || disabledRef.current) {
+        stopHold();
+        return;
+      }
       const pct = Math.min(1, (now - startRef.current) / holdMs);
       setProgress(pct);
       if (pct >= 1) {
@@ -59,7 +64,7 @@ export function HoldApproveButton({
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [holdMs, onComplete, sent, disabled]);
+  }, [holdMs, onComplete, sent, disabled, stopHold]);
 
   useEffect(() => {
     return () => {
@@ -68,11 +73,14 @@ export function HoldApproveButton({
   }, []);
 
   useEffect(() => {
+    if (disabled) {
+      stopHold();
+    }
     if (!sent) {
       completedRef.current = false;
       setProgress(0);
     }
-  }, [sent, disabled]);
+  }, [sent, disabled, stopHold]);
 
   if (sent) {
     return (

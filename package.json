@@ -8,6 +8,7 @@
     "demo": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
     "test": "npm --prefix pipeline test",
+    "validate": "npm --prefix pipeline run validate",
     "setup-topics": "npm --prefix pipeline run setup-topics",
     "bridge": "npm --prefix bridge start"
   }

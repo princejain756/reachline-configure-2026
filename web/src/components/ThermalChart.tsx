@@ -90,7 +90,8 @@ function ForecastChart4109({
 
   const minTemp = 82;
   const maxTemp = 114;
-  const maxKm = Math.max(0.6, activeForecast.destDistKm ?? 3.0);
+  const rawDestKm = activeForecast.destDistKm ?? 3.0;
+  const maxKm = Math.max(0.6, rawDestKm);
   const turnoutDist = activeForecast.turnoutPassed ? null : (activeForecast.turnoutDistKm ?? 0.6);
 
   const xOf = (km: number) => padL + (Math.min(maxKm, Math.max(0, km)) / maxKm) * plotW;
@@ -382,19 +383,21 @@ function ForecastChart4109({
         </text>
 
         {/* Dynamic X-axis labels */}
-        <text x={xOf(0)} y={H - 4} textAnchor="start" className="font-mono-tech" fontSize="9.5" fill="#334155">
-          0.0
-        </text>
+        {!(turnoutDist !== null && turnoutDist > 0.05 && turnoutDist < 0.65) && (
+          <text x={xOf(0)} y={H - 4} textAnchor="start" className="font-mono-tech" fontSize="9.5" fill="#334155">
+            0.0
+          </text>
+        )}
         {turnoutDist !== null && turnoutDist > 0.05 && turnoutDist < maxKm - 0.35 && (
           <text
-            x={xOf(turnoutDist)}
+            x={turnoutDist < 0.65 ? padL : xOf(turnoutDist)}
             y={H - 4}
-            textAnchor="middle"
+            textAnchor={turnoutDist < 0.65 ? "start" : "middle"}
             fontSize="9.5"
             fontWeight={isLaybyPrimary ? 600 : 500}
             fill={isLaybyPrimary ? "#0F766E" : "#334155"}
           >
-            Turnout {turnoutDist.toFixed(2)}
+            Turnout {turnoutDist.toFixed(2)} km
           </text>
         )}
         <text
@@ -405,7 +408,7 @@ function ForecastChart4109({
           fontWeight={!isLaybyPrimary ? 600 : 500}
           fill={!isLaybyPrimary ? "#0F766E" : "#334155"}
         >
-          Sakleshpur ({maxKm.toFixed(1)} km)
+          Sakleshpur ({rawDestKm.toFixed(1)} km)
         </text>
       </svg>
 
@@ -529,7 +532,7 @@ function HistoryChart4088({
         </defs>
 
         <text x={padL} y={11} textAnchor="start" fontSize="9.5" fontWeight={600} fill="#334155">
-          Live 61s Window: Oil (SPN 175) &amp; Coolant (°C)
+          Live 60s Window: Oil (SPN 175) &amp; Coolant (°C)
         </text>
 
         {!reconnected && xNow > xFaultStart && (
@@ -561,7 +564,18 @@ function HistoryChart4088({
             <circle cx={oilPts[oilPts.length - 1].x} cy={oilPts[oilPts.length - 1].y} r={3.5} fill="#1E40AF" stroke="#FFFFFF" strokeWidth={1.3} />
           </>
         )}
-        <text x={padL + 6} y={yOf(Math.min(115, Math.max(107.2, oilC + 2.2)))} textAnchor="start" fontSize="9" fontWeight={600} fill="#1E40AF">
+        <text
+          x={padL + 6}
+          y={yOf(Math.min(115, Math.max(107.2, oilC + 2.2)))}
+          textAnchor="start"
+          fontSize="9"
+          fontWeight={600}
+          fill="#1E40AF"
+          paintOrder="stroke"
+          stroke="#FFFFFF"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
+        >
           SPN 175 Oil live → {oilC.toFixed(1)} °C
         </text>
 
@@ -579,7 +593,19 @@ function HistoryChart4088({
             />
           </>
         ) : (
-          <text x={padL + plotW / 2} y={yOf(99.2)} textAnchor="middle" className="font-mono-tech" fontSize="9.2" fontWeight={600} fill="#92400E">
+          <text
+            x={padL + plotW / 2}
+            y={yOf(99.2)}
+            textAnchor="middle"
+            className="font-mono-tech"
+            fontSize="9.2"
+            fontWeight={600}
+            fill="#92400E"
+            paintOrder="stroke"
+            stroke="#FFFFFF"
+            strokeWidth={3.5}
+            strokeLinejoin="round"
+          >
             {lastValidCoolantC !== null
               ? `Last valid SPN 110: ${lastValidCoolantC.toFixed(0)} °C (${staleSeconds}s masked)`
               : `SPN 110 = 0xFE masked (${staleSeconds}s; no valid sample in window)`}
@@ -663,12 +689,35 @@ function SoakChart4012({
           </g>
         ))}
         <line x1={padL} y1={yOf(104)} x2={W - padR} y2={yOf(104)} stroke="#DC2626" strokeWidth={1.1} strokeDasharray="3.5 3" opacity={0.75} />
-        <text x={W - padR} y={yOf(104) - 4} textAnchor="end" fontSize="8.8" fontWeight={600} fill="#B91C1C">
+        <text
+          x={W - padR}
+          y={yOf(104) + 12}
+          textAnchor="end"
+          fontSize="8.8"
+          fontWeight={600}
+          fill="#B91C1C"
+          paintOrder="stroke"
+          stroke="#FFFFFF"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
+        >
           104 °C legacy alarm (suppressed)
         </text>
         <path d={d} fill="none" stroke="#0D9488" strokeWidth={2.2} strokeLinecap="round" />
         <circle cx={last.x} cy={last.y} r={3.6} fill="#0F172A" stroke="#FFFFFF" strokeWidth={1.3} />
-        <text x={Math.max(padL + 6, last.x - 8)} y={yOf(last.c) + 14} textAnchor="end" className="font-mono-tech" fontSize="9.2" fontWeight={600} fill="#0F172A">
+        <text
+          x={Math.max(padL + 6, last.x - 8)}
+          y={Math.max(padT + 9, yOf(last.c) - 7)}
+          textAnchor="end"
+          className="font-mono-tech"
+          fontSize="9.2"
+          fontWeight={600}
+          fill="#0F172A"
+          paintOrder="stroke"
+          stroke="#FFFFFF"
+          strokeWidth={3.5}
+          strokeLinejoin="round"
+        >
           Live {last.c.toFixed(0)} °C (Neutral · 0 km/h)
         </text>
         <text x={padL} y={H - 4} className="font-mono-tech" fontSize="9.2" fill="#334155">

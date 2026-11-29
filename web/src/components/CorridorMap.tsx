@@ -350,7 +350,7 @@ export function CorridorMap({
             line-height:1.25;
           ">
             <div style="font-size:11.5px;font-weight:600;color:#0F172A;">
-              Ghat Turnout <span style="font-weight:600;color:#0F766E;margin-left:4px;">1/1 open</span>
+              Ghat Turnout <span style="font-weight:600;color:#0F766E;margin-left:4px;">1/1 open (sim)</span>
             </div>
             <div style="font-size:10px;color:#334155;font-family:var(--font-jetbrains-mono),monospace;">
               ${subline}
@@ -374,9 +374,9 @@ export function CorridorMap({
       const distLabel =
         dBay2 !== null
           ? dBay2 > 0.05
-            ? `+${dBay2.toFixed(1)} km (3/3 open)`
-            : "At bay (3/3 open)"
-          : "3/3 open";
+            ? `+${dBay2.toFixed(1)} km · 3/3 open (sim)`
+            : "At bay · 3/3 open (sim)"
+          : "3/3 open (sim)";
 
       addPin(
         "bay2",
@@ -403,7 +403,7 @@ export function CorridorMap({
               Sakleshpur Bay <span style="color:#475569;font-weight:500;margin-left:4px;">${distLabel}</span>
             </div>
             <div style="font-size:10px;color:#334155;font-family:var(--font-jetbrains-mono),monospace;">
-              KM 241.0 (740 m)
+              KM 241.0 (744 m)
             </div>
           </div>
         </div>
@@ -433,11 +433,11 @@ export function CorridorMap({
             box-shadow:0 2px 8px rgba(220,38,38,0.45);
           "></div>
           <div style="
-            position:absolute;top:50%;left:20px;width:16px;height:1.5px;
+            position:absolute;top:50%;right:20px;width:16px;height:1.5px;
             background:#DC2626;transform:translateY(-50%);
           "></div>
           <div style="
-            position:absolute;top:50%;left:36px;transform:translateY(-50%);
+            position:absolute;top:50%;right:36px;transform:translateY(-50%);
             background:rgba(255,255,255,0.97);
             border:1.5px solid #DC2626;
             border-radius:999px;padding:4px 11px;white-space:nowrap;
@@ -520,7 +520,11 @@ export function CorridorMap({
       const pt = pointAtKm(geom, v4088.corridorKm);
       const isSelected = selId === "4088";
 
-      const badgeText = reconnected4088 ? "Live 99 °C" : "SPN 110 0xFE";
+      const coolant4088Text =
+        v4088.coolantC !== null && v4088.coolantC !== undefined
+          ? `Live ${Math.round(v4088.coolantC)} °C`
+          : "Live";
+      const badgeText = reconnected4088 ? coolant4088Text : "SPN 110 0xFE";
       const badgeColor = reconnected4088 ? "#0F766E" : "#B45309";
       const badgeColorDark = reconnected4088 ? "#34D399" : "#FBBF24";
 

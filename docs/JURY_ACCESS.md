@@ -15,12 +15,20 @@
    ```
    Verify `"ok": true`, `"connected": true`, `messages_consumed`, `pipeline_latency` (`C1 -> C3`), and `c1_to_c5_latency` (`C1 -> C5`).
 
-2. **Inspect live per-vehicle advisories, J1939 bytes, and forecast branch eligibility**:
+2. **Inspect live per-vehicle advisories, J1939 bytes, and forecast branch eligibility (read-only GET)**:
    ```bash
    curl -s https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/state | jq '.vehicles | {
      v4109: ."4109" | {coolant_c, status_kind, headline, maneuver_phase, recommended: .forecast.recommended_option_id, options: (.forecast.options | map({id, eligible, peak: .whole_maneuver_peak_c, reason: .ineligible_reason}))},
-     v4088: ."4088" | {spn110_masked, stale_seconds, advisory_locked, oil_c, dm1_confirmed: .signal_quality.dm1_confirmed},
+     v4088: ."4088" | {spn110_masked, stale_seconds, advisory_locked, oil_c, dm1_confirmed: .signal_quality.dm1_confirmed, bytes_hex: .j1939.bytes_hex},
      v4012: ."4012" | {coolant_c, speed_kmh, advisory_suppressed}
+   }'
+   ```
+
+   Inspect live `4088` raw J1939 `bytes_hex` alongside `4109` forecast options directly:
+   ```bash
+   curl -s https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/state | jq '{
+     v4088_bytes_hex: .vehicles."4088".j1939.bytes_hex,
+     v4109_options: .vehicles."4109".forecast.options
    }'
    ```
 
@@ -49,11 +57,10 @@ Organizers and jury accounts assigned to the Configure 2026 hackathon workspace 
    - `adelev8-labs_reach_advisories_v1`
    - `adelev8-labs_dispatch_commands_v1`
    - `adelev8-labs_dispatch_ledger_v1`
-5. Optional SRE diagnostic check: click **Ask Vapr** in the top-right corner of Condense Core and ask *"Get current pipeline details for Adelev8 Labs"*.
 
-## 3. Verifying Fail-Closed Rejections & Idempotent Replay via `curl`
+## 3. Verifying Fail-Closed Rejections via `curl`
 
-Test that `C4: reachline-ledger` rejects ineligible vehicles fail-closed (`0` work orders created):
+Note: these `POST` commands write rejection receipts to the live `dispatch_ledger_v1` topic, so run them only if you want to observe fail-closed rejections live.
 
 ```bash
 # Locked 4088 (SPN 110 masked) -> rejected_locked
@@ -71,6 +78,7 @@ curl -s -X POST https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api
 
 ```bash
 npm test                 # Runs full J1939 golden vector, eligibility, replay & ODE tests
+npm run validate         # Runs 9-case accuracy matrix, 210-case safety sweep & 240s replay
 npm --prefix web install
 npm run demo             # Starts local console on http://localhost:3030 in Recorded Condense Run mode
 ```
