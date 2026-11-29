@@ -19,11 +19,15 @@ interface ThermalChartProps {
   liveForecast?: LiveForecastData | null;
   liveHistorySamples?: LiveHistorySample[] | null;
   staleSeconds4088?: number;
-  oilC4088?: number;
+  oilC4088?: number | null;
   coolantC4088?: number | null;
-  coolantC4012?: number;
+  coolantC4012?: number | null;
   speedKmh4109?: number;
   corridorKm4109?: number;
+  hasStreamData?: boolean;
+  recordedActive?: boolean;
+  optAEligible?: boolean;
+  optBEligible?: boolean;
 }
 
 export function ThermalChart({
@@ -39,6 +43,10 @@ export function ThermalChart({
   coolantC4012 = 105,
   speedKmh4109 = 15,
   corridorKm4109 = 1.45,
+  hasStreamData = false,
+  recordedActive = false,
+  optAEligible = true,
+  optBEligible = true,
 }: ThermalChartProps) {
   if (vehicleId === "4109") {
     return (
@@ -48,6 +56,9 @@ export function ThermalChart({
         liveForecast={liveForecast}
         speedKmh={speedKmh4109}
         corridorKm={corridorKm4109}
+        hasStreamData={hasStreamData}
+        optAEligible={optAEligible}
+        optBEligible={optBEligible}
       />
     );
   }
@@ -59,6 +70,7 @@ export function ThermalChart({
         oilC={oilC4088}
         lastValidCoolantC={coolantC4088}
         samples={liveHistorySamples}
+        recordedActive={recordedActive}
       />
     );
   }
@@ -66,6 +78,7 @@ export function ThermalChart({
     <SoakChart4012
       coolantC={coolantC4012}
       samples={liveHistorySamples}
+      recordedActive={recordedActive}
     />
   );
 }
@@ -76,13 +89,27 @@ function ForecastChart4109({
   liveForecast,
   speedKmh,
   corridorKm,
+  hasStreamData,
+  optAEligible,
+  optBEligible,
 }: {
   selectedOption: Option4109Id;
   onHoverKm: (km: number | null) => void;
   liveForecast?: LiveForecastData | null;
   speedKmh: number;
   corridorKm: number;
+  hasStreamData: boolean;
+  optAEligible: boolean;
+  optBEligible: boolean;
 }) {
+  if (hasStreamData && !liveForecast) {
+    return (
+      <div className="w-full h-[138px] rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center px-4 text-center text-[11px] text-[#475569]">
+        Active climb forecast unavailable (awaiting Condense C3 climb advisory)
+      </div>
+    );
+  }
+
   const activeForecast = liveForecast ?? FORECAST_4109;
   const W = 338;
   const H = 138;
@@ -111,22 +138,31 @@ function ForecastChart4109({
       )
       .join(" ");
 
-  const currentPts = activeForecast.current18Kmh?.length
-    ? activeForecast.current18Kmh
-    : [{ km: 0, tempC: 104.2 }];
-  const gearPts = activeForecast.gear3Alt?.length ? activeForecast.gear3Alt : currentPts;
+  const currentPts = activeForecast.current18Kmh?.length ? activeForecast.current18Kmh : [];
+  if (currentPts.length === 0) {
+    return (
+      <div className="w-full h-[138px] rounded-[10px] border border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center px-4 text-center text-[11px] text-[#475569]">
+        Forecast trajectory unavailable
+      </div>
+    );
+  }
+  const gearPts = activeForecast.gear3Alt?.length ? activeForecast.gear3Alt : [];
   const approachPts = activeForecast.layby1Approach ?? [];
   const postCoolPts = activeForecast.layby1PostCool ?? [];
 
   const isLaybyPrimary = selectedOption === "layby1" && !activeForecast.turnoutPassed && postCoolPts.length > 0;
-  const startTempC = currentPts[0]?.tempC ?? 104.2;
+  const selectedPrimaryEligible = isLaybyPrimary ? optAEligible : optBEligible;
+  const primaryStroke = selectedPrimaryEligible ? "#0D9488" : "#64748B";
+  const primaryText = selectedPrimaryEligible ? "#0F766E" : "#475569";
+  const primaryDash = selectedPrimaryEligible ? undefined : "5 3";
+  const startTempC = currentPts[0].tempC;
   const laybyTop = approachPts[approachPts.length - 1];
   const laybyCool = postCoolPts[0];
   const laybyFinal = postCoolPts[postCoolPts.length - 1];
   const breachEnd = currentPts[currentPts.length - 1];
   const hasBreach = activeForecast.breachKm !== null && activeForecast.breachEtaSec !== null;
-  const gear3End = gearPts[gearPts.length - 1];
-  const gear2Peak = gearPts.reduce((m, p) => Math.max(m, p.tempC), gearPts[0].tempC);
+  const gear3End = gearPts.length > 0 ? gearPts[gearPts.length - 1] : null;
+  const gear2Peak = gearPts.length > 0 ? gearPts.reduce((m, p) => Math.max(m, p.tempC), gearPts[0].tempC) : null;
   const yLimit110 = yOf(110);
   const breachLabelLeft = breachEnd.km > maxKm * 0.55;
   const breachNearStart = breachEnd.km < maxKm * 0.18;
@@ -243,31 +279,33 @@ function ForecastChart4109({
 
         {/* Ghosted alternative curve */}
         {isLaybyPrimary ? (
-          <>
-            <path
-              d={toPath(gearPts)}
-              fill="none"
-              stroke="#64748B"
-              strokeWidth={1.5}
-              strokeDasharray="3.5 3"
-              strokeLinecap="round"
-            />
-            <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={2.5} fill="#64748B" />
-            <text
-              x={xOf(maxKm * 0.72)}
-              y={Math.max(yLimit110 + 13, yOf(Math.min(107, gear2Peak)) - 4)}
-              textAnchor="middle"
-              fontSize="9"
-              fill="#334155"
-              fontWeight={500}
-              paintOrder="stroke"
-              stroke="#FFFFFF"
-              strokeWidth={3.5}
-              strokeLinejoin="round"
-            >
-              Gear 2 ({gear2Peak.toFixed(1)} °C peak)
-            </text>
-          </>
+          gearPts.length > 0 && gear3End && gear2Peak !== null ? (
+            <>
+              <path
+                d={toPath(gearPts)}
+                fill="none"
+                stroke="#64748B"
+                strokeWidth={1.5}
+                strokeDasharray="3.5 3"
+                strokeLinecap="round"
+              />
+              <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={2.5} fill="#64748B" />
+              <text
+                x={xOf(maxKm * 0.72)}
+                y={Math.max(yLimit110 + 13, yOf(Math.min(107, gear2Peak)) - 4)}
+                textAnchor="middle"
+                fontSize="9"
+                fill="#334155"
+                fontWeight={500}
+                paintOrder="stroke"
+                stroke="#FFFFFF"
+                strokeWidth={3.5}
+                strokeLinejoin="round"
+              >
+                Gear 2 ({gear2Peak.toFixed(1)} °C peak)
+              </text>
+            </>
+          ) : null
         ) : (
           laybyTop &&
           laybyCool &&
@@ -339,14 +377,15 @@ function ForecastChart4109({
           </text>
         )}
 
-        {/* Primary Selected Dispatch Option in signature Emerald-Teal */}
+        {/* Primary Selected Dispatch Option (emerald-teal if eligible, muted slate dashed if ineligible) */}
         {isLaybyPrimary && laybyTop && laybyCool && laybyFinal ? (
           <>
             <path
               d={toPath(approachPts)}
               fill="none"
-              stroke="#0D9488"
+              stroke={primaryStroke}
               strokeWidth={2.8}
+              strokeDasharray={primaryDash}
               strokeLinecap="round"
             />
             <line
@@ -354,27 +393,27 @@ function ForecastChart4109({
               y1={yOf(laybyTop.tempC) + 3.5}
               x2={xOf(laybyCool.km)}
               y2={yOf(laybyCool.tempC) - 3.5}
-              stroke="#0D9488"
+              stroke={primaryStroke}
               strokeWidth={1.7}
               strokeDasharray="2.5 2"
             />
             <path
               d={toPath(postCoolPts)}
               fill="none"
-              stroke="#0D9488"
+              stroke={primaryStroke}
               strokeWidth={2.2}
               strokeDasharray="5 2.5"
               strokeLinecap="round"
             />
-            <circle cx={xOf(laybyTop.km)} cy={yOf(laybyTop.tempC)} r={3.4} fill="#FFFFFF" stroke="#0D9488" strokeWidth={2} />
-            <circle cx={xOf(laybyCool.km)} cy={yOf(laybyCool.tempC)} r={3.6} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.2} />
-            <circle cx={xOf(laybyFinal.km)} cy={yOf(laybyFinal.tempC)} r={3.6} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.2} />
+            <circle cx={xOf(laybyTop.km)} cy={yOf(laybyTop.tempC)} r={3.4} fill="#FFFFFF" stroke={primaryStroke} strokeWidth={2} />
+            <circle cx={xOf(laybyCool.km)} cy={yOf(laybyCool.tempC)} r={3.6} fill={primaryStroke} stroke="#FFFFFF" strokeWidth={1.2} />
+            <circle cx={xOf(laybyFinal.km)} cy={yOf(laybyFinal.tempC)} r={3.6} fill={primaryStroke} stroke="#FFFFFF" strokeWidth={1.2} />
             <text
               x={padL + 6}
               y={yOf(84.2)}
               fontSize="8.8"
               fontWeight={600}
-              fill="#0F766E"
+              fill={primaryText}
             >
               {coolMinStr} fast-idle → 90 °C
             </text>
@@ -384,28 +423,29 @@ function ForecastChart4109({
               textAnchor="end"
               fontSize="9"
               fontWeight={600}
-              fill="#0F766E"
+              fill={primaryText}
             >
               {Math.round(laybyFinal.tempC)} °C at Sakleshpur
             </text>
           </>
-        ) : (
+        ) : gearPts.length > 0 && gear3End && gear2Peak !== null ? (
           <>
             <path
               d={toPath(gearPts)}
               fill="none"
-              stroke="#0D9488"
+              stroke={primaryStroke}
               strokeWidth={2.6}
+              strokeDasharray={primaryDash}
               strokeLinecap="round"
             />
-            <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={3.8} fill="#0D9488" stroke="#FFFFFF" strokeWidth={1.3} />
+            <circle cx={xOf(gear3End.km)} cy={yOf(gear3End.tempC)} r={3.8} fill={primaryStroke} stroke="#FFFFFF" strokeWidth={1.3} />
             <text
               x={xOf(maxKm) - 2}
               y={Math.max(yLimit110 + 13, Math.min(yLimit110 + 17, yOf(gear2Peak) + 10))}
               textAnchor="end"
               fontSize="9.2"
               fontWeight={600}
-              fill="#0F766E"
+              fill={primaryText}
               paintOrder="stroke"
               stroke="#FFFFFF"
               strokeWidth={3.5}
@@ -414,6 +454,17 @@ function ForecastChart4109({
               Gear 2 peak {gear2Peak.toFixed(1)} °C → {Math.round(gear3End.tempC)} °C
             </text>
           </>
+        ) : (
+          <text
+            x={xOf(maxKm) - 2}
+            y={padT + 22}
+            textAnchor="end"
+            fontSize="9"
+            fontWeight={600}
+            fill="#475569"
+          >
+            Gear 2 trajectory unavailable
+          </text>
         )}
 
         {/* Start node */}
@@ -514,12 +565,14 @@ function HistoryChart4088({
   oilC,
   lastValidCoolantC,
   samples,
+  recordedActive = false,
 }: {
   reconnected: boolean;
   staleSeconds: number;
-  oilC: number;
+  oilC: number | null;
   lastValidCoolantC: number | null;
   samples?: LiveHistorySample[] | null;
+  recordedActive?: boolean;
 }) {
   const W = 338;
   const H = 152;
@@ -544,22 +597,43 @@ function HistoryChart4088({
 
   const oilPts = hasLiveSamples
     ? ordered.filter((s) => s.oil_c !== null).map((s) => ({ x: xOfMs(s.t_ms), y: yOf(s.oil_c!) }))
-    : [
-        { x: padL, y: yOf(Math.max(98, oilC - 1.2)) },
-        { x: padL + plotW * 0.5, y: yOf(Math.max(98, oilC - 0.5)) },
-        { x: padL + plotW, y: yOf(oilC) },
-      ];
+    : oilC !== null
+      ? [
+          { x: padL, y: yOf(Math.max(98, oilC - 1.2)) },
+          { x: padL + plotW * 0.5, y: yOf(Math.max(98, oilC - 0.5)) },
+          { x: padL + plotW, y: yOf(oilC) },
+        ]
+      : [];
   const oilPath = oilPts
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
     .join(" ");
 
-  const validCoolantPts = hasLiveSamples
-    ? ordered.filter((s) => !s.masked && s.coolant_c !== null).map((s) => ({ x: xOfMs(s.t_ms), y: yOf(s.coolant_c!), c: s.coolant_c! }))
-    : HISTORY_4088.samples.map((p) => ({ x: padL + (p.sec / HISTORY_4088.windowSeconds) * plotW, y: yOf(p.tempC), c: p.tempC }));
-
-  const coolantPath = validCoolantPts
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+  // Break valid coolant curve into contiguous non-masked segments so we never interpolate across 0xFE outages
+  const coolantSegments: { x: number; y: number; c: number }[][] = [];
+  if (hasLiveSamples) {
+    let cur: { x: number; y: number; c: number }[] = [];
+    for (const s of ordered) {
+      if (!s.masked && s.coolant_c !== null) {
+        cur.push({ x: xOfMs(s.t_ms), y: yOf(s.coolant_c), c: s.coolant_c });
+      } else if (cur.length > 0) {
+        coolantSegments.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length > 0) coolantSegments.push(cur);
+  } else {
+    coolantSegments.push(
+      HISTORY_4088.samples.map((p) => ({
+        x: padL + (p.sec / HISTORY_4088.windowSeconds) * plotW,
+        y: yOf(p.tempC),
+        c: p.tempC,
+      }))
+    );
+  }
+  const coolantPath = coolantSegments
+    .map((seg) => seg.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" "))
     .join(" ");
+  const validCoolantPts = coolantSegments.flat();
 
   const firstMasked = hasLiveSamples ? ordered.find((s) => s.masked) : null;
   const xFaultStart = hasLiveSamples
@@ -588,7 +662,7 @@ function HistoryChart4088({
         </defs>
 
         <text x={padL} y={11} textAnchor="start" fontSize="9.5" fontWeight={600} fill="#334155">
-          Live 60s Window: Oil (SPN 175) &amp; Coolant (°C)
+          {recordedActive ? "Recorded" : "Live"} 60s Window: Oil (SPN 175) &amp; Coolant (°C)
         </text>
 
         {!reconnected && xNow > xFaultStart && (
@@ -622,7 +696,7 @@ function HistoryChart4088({
         )}
         <text
           x={padL + 6}
-          y={yOf(Math.min(115, Math.max(107.2, oilC + 2.2)))}
+          y={yOf(Math.min(115, Math.max(107.2, (oilC ?? 110) + 2.2)))}
           textAnchor="start"
           fontSize="9"
           fontWeight={600}
@@ -632,7 +706,7 @@ function HistoryChart4088({
           strokeWidth={3.5}
           strokeLinejoin="round"
         >
-          SPN 175 Oil live → {oilC.toFixed(1)} °C
+          SPN 175 Oil {recordedActive ? "(recorded)" : "live"} → {oilC !== null ? `${oilC.toFixed(1)} °C` : "N/A"}
         </text>
 
         {/* Valid SPN 110 Coolant points if present in window */}
@@ -699,9 +773,11 @@ function HistoryChart4088({
 function SoakChart4012({
   coolantC,
   samples,
+  recordedActive = false,
 }: {
-  coolantC: number;
+  coolantC: number | null;
   samples?: LiveHistorySample[] | null;
+  recordedActive?: boolean;
 }) {
   const W = 338;
   const H = 118;
@@ -712,6 +788,7 @@ function SoakChart4012({
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
 
+  const safeCoolant = coolantC ?? 105;
   const yOf = (t: number) => padT + ((108 - Math.min(108, Math.max(96, t))) / 12) * plotH;
   const hasLive = Array.isArray(samples) && samples.length >= 2;
   const ordered = hasLive ? [...samples].sort((a, b) => a.t_ms - b.t_ms).filter((s) => s.coolant_c !== null) : [];
@@ -727,8 +804,8 @@ function SoakChart4012({
           c: s.coolant_c!,
         }))
       : [
-          { x: padL, y: yOf(coolantC), c: coolantC },
-          { x: padL + plotW, y: yOf(coolantC), c: coolantC },
+          { x: padL, y: yOf(safeCoolant), c: safeCoolant },
+          { x: padL + plotW, y: yOf(safeCoolant), c: safeCoolant },
         ];
   const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
   const last = pts[pts.length - 1];
@@ -774,7 +851,7 @@ function SoakChart4012({
           strokeWidth={3.5}
           strokeLinejoin="round"
         >
-          Live {last.c.toFixed(0)} °C (Neutral · 0 km/h)
+          {recordedActive ? "Recorded" : "Live"} {last.c.toFixed(0)} °C (Neutral · 0 km/h)
         </text>
         <text x={padL} y={H - 4} className="font-mono-tech" fontSize="9.2" fill="#334155">
           {ordered.length >= 2 ? formatIstMs(tStart) : "−60s"}

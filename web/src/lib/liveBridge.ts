@@ -46,6 +46,9 @@ export interface LiveReceipt {
   option_id: string;
   e2e_cmd_ms: number;
   reason?: string;
+  t_click_ms?: number;
+  t_ledger_ms?: number;
+  t_bridge_ms?: number;
   ledger_partition?: number;
   ledger_offset?: string;
 }

@@ -233,7 +233,6 @@ export function ReachlineConsole() {
     const isFreshVehicle = (vid: VehicleId, incoming: LiveVehicleAdvisory) => {
       const meta = latestVehicleTsRef.current[vid];
       if (!meta) return true;
-      if (meta.runId && incoming.run_id && meta.runId !== incoming.run_id) return true;
       return (incoming.event_time_ms ?? 0) >= meta.ts;
     };
 
@@ -272,14 +271,27 @@ export function ReachlineConsole() {
         }
       }
 
-      setLive((prev) => ({
-        mode: "live",
-        connected: Boolean(data.metrics?.connected),
-        bridgeUrl,
-        metrics: data.metrics || null,
-        vehicles: { ...prev.vehicles, ...freshVehicles },
-        receipts: data.latest_receipts || prev.receipts || {},
-      }));
+      setLive((prev) => {
+        const mergedReceipts: LiveBridgeState["receipts"] = { ...(prev.receipts || {}) };
+        for (const [vid, inc] of Object.entries(data.latest_receipts || {})) {
+          if (!inc) continue;
+          const k = vid as VehicleId;
+          const cur = mergedReceipts[k];
+          const curTs = cur ? Number(cur.t_ledger_ms ?? cur.t_click_ms ?? 0) : -1;
+          const incTs = Number(inc.t_ledger_ms ?? inc.t_click_ms ?? 0);
+          if (!cur || incTs >= curTs) {
+            mergedReceipts[k] = inc;
+          }
+        }
+        return {
+          mode: "live",
+          connected: Boolean(data.metrics?.connected),
+          bridgeUrl,
+          metrics: data.metrics || null,
+          vehicles: { ...prev.vehicles, ...freshVehicles },
+          receipts: mergedReceipts,
+        };
+      });
       if (freshVehicles["4088"]) {
         setTruck4088Reconnected(!freshVehicles["4088"].spn110_masked);
       }
@@ -292,10 +304,7 @@ export function ReachlineConsole() {
           pendingKeyRef.current = null;
           advisoryPendingRef.current = false;
           setAdvisoryPending4109(false);
-          if (cmdStartPerfRef.current !== null) {
-            setClientCmdRttMs(Math.round(performance.now() - cmdStartPerfRef.current));
-            cmdStartPerfRef.current = null;
-          }
+          cmdStartPerfRef.current = null;
         }
       }
       reconcileReceipt(data.latest_receipts?.["4109"]);
@@ -386,10 +395,7 @@ export function ReachlineConsole() {
               pendingKeyRef.current = null;
               advisoryPendingRef.current = false;
               setAdvisoryPending4109(false);
-              if (cmdStartPerfRef.current !== null) {
-                setClientCmdRttMs(Math.round(performance.now() - cmdStartPerfRef.current));
-                cmdStartPerfRef.current = null;
-              }
+              cmdStartPerfRef.current = null;
             }
           }
           const d = new Date(v.event_time_ms ?? Date.now());
@@ -630,8 +636,10 @@ export function ReachlineConsole() {
   };
 
   const handleSendAdvisory4109 = () => {
-    // Strictly disabled unless Condense Live is connected!
+    // Strictly disabled unless Condense Live is connected and C3 marks option eligible during critical climb!
     if (!bridgeUrl || !live.connected) return;
+    const optObj = adv4109?.forecast?.options?.find((o) => o.id === selectedOption4109);
+    if (adv4109?.status_kind !== "critical" || !optObj?.eligible) return;
     const runId = adv4109?.run_id || undefined;
     const key = `4109:${runId || "live"}:${selectedOption4109}:${Date.now()}`;
     pendingKeyRef.current = key;
@@ -708,7 +716,9 @@ export function ReachlineConsole() {
       setDispatchError4109(null);
       setClientCmdRttMs(null);
       setUserPinnedOption(false);
-      postBridgeCommand(bridgeUrl, { type: "reset_scenario", vehicle_id: "4109" }).catch(() => {});
+      postBridgeCommand(bridgeUrl, { type: "reset_scenario", vehicle_id: "4109" }).catch((err) => {
+        setDispatchError4109(`Reset failed: ${err instanceof Error ? err.message : "network error"}`);
+      });
     }
   };
 

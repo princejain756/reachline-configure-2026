@@ -2,28 +2,27 @@
 
 This document records an independent offline protocol decoding validation of REACHLINE's `C2: reachline-gate` decoder (`pipeline/apps/reachline-gate/logic.js`) against real SocketCAN frames recorded from a physical heavy-duty commercial tractor.
 
-**Scope boundary**: This experiment validates SAE J1939-71/73 byte decoding, `0xFF` N/A handling, and gateway adapter requirements on real commercial-vehicle CAN frames. It does **not** validate REACHLINE's thermal observer or maneuver peak-temperature forecasts on a physical truck, and it was run strictly offline without injecting external data into the live Configure 2026 Condense pipeline.
+**Scope & licensing boundary**: This experiment validates SAE J1939-71/73 byte decoding, `0xFF` N/A handling, and gateway adapter requirements on real commercial-vehicle CAN frames. It does **not** validate REACHLINE's thermal observer or maneuver peak-temperature forecasts on a physical truck, and it was run strictly offline without injecting external data into the live Configure 2026 Condense pipeline. Colorado State University's dataset download page publishes this recording as a public research dataset without an explicit open-source redistribution license; the `8` derived sample windows checked into `pipeline/tests/fixtures/csu_kenworth_t660_j1939_sample.json` are included strictly with full source attribution for offline protocol verification and are excluded from this repository's MIT code license.
 
 ## 1. Source dataset & cryptographic provenance
 
 - **Dataset**: Colorado State University Systems Cyber Heavy Vehicle CAN Data
 - **Public URL**: https://systemscyber.engr.colostate.edu/research/HeavyVehicleCANData
 - **Vehicle**: 2015 Kenworth T660 heavy-duty tractor (PACCAR MX-13 diesel engine, manual transmission)
-- **Archive**: `candump_kw_drive (1).zip` (`SHA-256: 2b5b59a7f6c79a60315b964b93e17239bee4e854321a9c207701e66cd03a003f`)
-- **Unpacked SocketCAN log**: `candump_kw_drive.txt` (`SHA-256: 91cd0b7cacb9d2d37161b24058ea0b82bc8533d81df2fa9e8358b61cc5358fb6`)
-- **Capture volume**: `137,309` SocketCAN frames over `411.545 s` (`6.86 min`) of real road driving
-- **Checked-in reproducible sample fixture**: `pipeline/tests/fixtures/csu_kenworth_t660_j1939_sample.json` (`8` timestamped windows spanning `seq = 1..411`, preserving original 29-bit CAN arbitration IDs, ECU source addresses, Unix timestamps, and raw 8-byte hex payloads)
-- **Automated test command**: `npm test` (executes `pipeline/tests/external-can.test.mjs`)
+- **Downloaded archive filename on CSU page**: `candump_kw_drive.zip` (`1,175 KB`; saved locally as `candump_kw_drive (1).zip`, `SHA-256: 2b5b59a7f6c79a60315b964b93e17239bee4e854321a9c207701e66cd03a003f`)
+- **Analyzed SocketCAN file**: `candump_kw_drive.txt` (`SHA-256: 91cd0b7cacb9d2d37161b24058ea0b82bc8533d81df2fa9e8358b61cc5358fb6`) containing **`137,309` SocketCAN frames** over **`411.545 s`** (`6.86 min`) of real road driving *(Note: CSU's webpage summary figure of `3,442,568` messages spans the vehicle's full multi-file capture including cab recording / VSpy archives; our offline run analyzed the `candump_kw_drive.txt` candump log specifically)*
+- **Checked-in reproducible sample fixture**: `pipeline/tests/fixtures/csu_kenworth_t660_j1939_sample.json` (`8` representative timestamped windows spanning `seq = 1..411`, preserving original 29-bit CAN arbitration IDs, ECU source addresses, Unix timestamps, and raw 8-byte hex payloads)
+- **Automated test command**: `npm test` (executes `pipeline/tests/external-can.test.mjs` against the `8` checked-in windows plus multi-ECU `CCVS1` collision tests)
 
-## 2. Full-drive verification results (`411 / 411` windows)
+## 2. Full-drive offline verification results (`411 / 411` windows)
 
-Aligning the `411.545 s` capture onto every `1 Hz` `ET1 (PGN 65262)` engine frame after all present PGNs had reported yielded **`411` consecutive 1-second gateway windows**:
+Aligning the `411.545 s` `candump_kw_drive.txt` capture onto every `1 Hz` `ET1 (PGN 65262)` engine frame after all present PGNs had reported yielded **`411` consecutive 1-second gateway windows** in the offline run (`8` representative windows are bundled in `pipeline/tests/fixtures/` for fast credential-free `npm test` reproduction):
 
 | Metric | Observed Result |
 | :-- | :-- |
-| Assembled 1 Hz windows from real `candump_kw_drive.txt` | `411` |
-| `C2` `decodeJ1939Frames()` passes | **`411 / 411`** (`0` failures) |
-| Full `C2` `evaluateRawMessage()` passes | **`411 / 411`** (`0` rejections, `0` DLQ errors) |
+| Assembled 1 Hz windows from analyzed `candump_kw_drive.txt` | `411` (`8` checked into `npm test` fixture) |
+| `C2` `decodeJ1939Frames()` passes | **`411 / 411`** (`0` failures in offline run) |
+| Full `C2` `evaluateRawMessage()` passes | **`411 / 411`** (`0` rejections, `0` DLQ errors in offline run) |
 | Field mismatches vs independent SAE J1939-71 bit decoding | **`0`** across coolant, fuel, oil, RPM, torque, speed, and ambient temp |
 | Decoded coolant range (`PGN 65262`, `SPN 110`) | `74 °C` to `89 °C` |
 | Decoded fuel range (`PGN 65262`, `SPN 174`) | `32 °C` to `36 °C` |
@@ -54,4 +53,4 @@ Testing against a real PACCAR MX-13 road capture proved four concrete requiremen
 1. **Arbitration-ID & ECU Source Address filtering**: `C2` currently receives pre-assembled 7-PGN JSON envelopes without CAN arbitration IDs. On a real J1939 bus, filtering `CCVS1` by `SA 0x00` is mandatory or `SA 0x31` overwrites vehicle speed with `0xFFFF` at `10 Hz`.
 2. **Optional / absent PGN tolerance for manual gearboxes**: Heavy Indian trucks with manual transmissions (and this manual Kenworth T660) do not broadcast `ETC2 (PGN 61445)`. Production `C2` should allow partial PGN maps without dropping healthy `ET1` frames, and `C3` should infer gear ratio from `RPM / speed` when `SPN 523` is absent.
 3. **Fan-state fallback when `SPN 975` is `0xFF`**: Because PACCAR MX-13 reports `FD1 B1 = 0xFF` and toggles only `B2` (fan drive state `0`/`1`), `C3`'s cooling observer should accept either `SPN 975` percent speed or discrete `SPN 977` fan engagement state.
-4. **Multi-frame `DM1` (`BAM` / `TP.CM` + `TP.DT`)**: Current `C2` decodes single-frame `DM1` (`<= 1` active DTC, version 4 / `CM = 0`). Production edge firmware or `C2` must reassemble `PGN 60416`/`60160` transport frames whenever an ECU reports two or more active fault codes simultaneously.
+4. **Multi-frame `DM1` (`BAM` / `TP.CM` + `TP.DT`)**: Current `C2` decodes single-frame `DM1` (`<= 1` active DTC, `CM = 0` assumed). Production edge firmware or `C2` must explicitly check the `CM` bit and reassemble `PGN 60416`/`60160` transport frames whenever an ECU reports two or more active fault codes simultaneously.

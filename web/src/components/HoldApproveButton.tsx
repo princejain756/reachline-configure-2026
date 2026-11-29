@@ -12,6 +12,7 @@ interface HoldApproveButtonProps {
   disabledBadge?: string;
   onComplete: () => void;
   holdMs?: number;
+  holdKey?: string;
 }
 
 export function HoldApproveButton({
@@ -23,13 +24,16 @@ export function HoldApproveButton({
   disabledBadge = "Unavailable",
   onComplete,
   holdMs = 800,
+  holdKey,
 }: HoldApproveButtonProps) {
   const [progress, setProgress] = useState(0);
   const rafRef = useRef<number | null>(null);
   const startRef = useRef<number | null>(null);
   const completedRef = useRef(false);
   const disabledRef = useRef(disabled);
+  const onCompleteRef = useRef(onComplete);
   disabledRef.current = disabled;
+  onCompleteRef.current = onComplete;
 
   const stopHold = useCallback(() => {
     if (rafRef.current !== null) {
@@ -58,13 +62,13 @@ export function HoldApproveButton({
         completedRef.current = true;
         rafRef.current = null;
         startRef.current = null;
-        onComplete();
+        onCompleteRef.current();
         return;
       }
       rafRef.current = requestAnimationFrame(tick);
     };
     rafRef.current = requestAnimationFrame(tick);
-  }, [holdMs, onComplete, sent, disabled, stopHold]);
+  }, [holdMs, sent, disabled, stopHold]);
 
   useEffect(() => {
     return () => {
@@ -73,14 +77,12 @@ export function HoldApproveButton({
   }, []);
 
   useEffect(() => {
-    if (disabled) {
-      stopHold();
-    }
+    stopHold();
     if (!sent) {
       completedRef.current = false;
       setProgress(0);
     }
-  }, [sent, disabled, stopHold]);
+  }, [sent, disabled, holdKey, stopHold]);
 
   if (sent) {
     return (

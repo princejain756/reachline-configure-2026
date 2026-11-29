@@ -1,0 +1,54 @@
+{
+  "ok": true,
+  "service": "reachline-edge-api",
+  "connected": true,
+  "messages_consumed": 122028,
+  "dlq_total": 30334,
+  "offsets": {
+    "raw": {
+      "p": 0,
+      "o": "129792"
+    },
+    "norm": {
+      "p": 0,
+      "o": "129553"
+    },
+    "reach": {
+      "p": 0,
+      "o": "130154"
+    },
+    "dlq": {
+      "p": 1,
+      "o": "130325"
+    },
+    "ledger": {
+      "p": 1,
+      "o": "17"
+    }
+  },
+  "pipeline_latency": {
+    "n": 300,
+    "last_ms": 20,
+    "p50_ms": 11,
+    "p95_ms": 18,
+    "min_ms": 5,
+    "max_ms": 26
+  },
+  "c1_to_c5_latency": {
+    "n": 300,
+    "last_ms": 23,
+    "p50_ms": 13,
+    "p95_ms": 21,
+    "min_ms": 8,
+    "max_ms": 30
+  },
+  "command_latency": {
+    "n": 12,
+    "last_ms": 24,
+    "p50_ms": 6,
+    "p95_ms": 1246,
+    "min_ms": 5,
+    "max_ms": 1246
+  },
+  "captured_utc": "2026-11-29T07:19:16Z"
+}

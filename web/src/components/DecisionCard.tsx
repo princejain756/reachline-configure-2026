@@ -116,6 +116,13 @@ export function DecisionCard({
   const turnoutDistKm = forecast?.turnoutDistKm ?? Math.max(0, 2.05 - vehicle.corridorKm);
   const hasBreach = forecast ? forecast.breachEtaSec !== null : true;
 
+  const liveOilC = hasStreamData
+    ? liveAdvisory
+      ? (liveAdvisory.oil_c ?? null)
+      : null
+    : vehicle.oilC;
+  const isRecordedStream = recordedActive && !liveConnected;
+
   const ctaDisabled = !liveConnected || !isCritical || !selectedOptEligible || advisoryPending4109;
   const ctaDisabledBadge = !liveConnected
     ? recordedActive
@@ -136,7 +143,7 @@ export function DecisionCard({
       : !isCritical
         ? "Standby (Critical Thermal Required)"
         : !selectedOptEligible
-          ? selectedOption4109 === "layby1"
+          ? selectedOption4109 === "layby1" && optBEligible
             ? "Turnout Ineligible (Select Gear 2)"
             : "Withhold (No Safe Reach)"
           : activeOptionMeta.ctaLabel;
@@ -211,7 +218,9 @@ export function DecisionCard({
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#DC2626] mt-0.5 whitespace-nowrap">
                 {vehicle.coolantC !== null ? `${Math.round(vehicle.coolantC)}°` : "N/A"}{" "}
-                <span className="text-[#334155] font-medium">/ {Math.round(vehicle.oilC)} °C</span>
+                <span className="text-[#334155] font-medium">
+                  / {liveOilC !== null && liveOilC !== undefined ? `${Math.round(liveOilC)} °C` : "N/A"}
+                </span>
               </div>
             </div>
             <div className="px-2.5">
@@ -264,6 +273,10 @@ export function DecisionCard({
               liveForecast={forecast}
               speedKmh4109={vehicle.speedKmh}
               corridorKm4109={vehicle.corridorKm}
+              hasStreamData={hasStreamData}
+              recordedActive={isRecordedStream}
+              optAEligible={optAEligible}
+              optBEligible={optBEligible}
             />
           </div>
 
@@ -384,6 +397,7 @@ export function DecisionCard({
               disabled={ctaDisabled}
               disabledBadge={ctaDisabledBadge}
               onComplete={onSendAdvisory4109}
+              holdKey={`${liveAdvisory?.run_id ?? "static"}:${selectedOption4109}`}
             />
             {dispatchError4109 ? (
               <div className="mt-1.5 px-2 py-1 rounded-[6px] bg-[#FEF2F2] border border-[#FECACA] text-[10.5px] text-[#B91C1C] flex items-center gap-1.5">
@@ -465,7 +479,7 @@ export function DecisionCard({
                         liveAdvisory?.signal_quality?.dm1_confirmed
                           ? " (DM1 FMI 3 corroborated)"
                           : ""
-                      }. SPN 175 oil backup live.`
+                      }. SPN 175 oil backup ${isRecordedStream ? "(recorded)." : "live."}`
                     : "Valid SPN 110 coolant feed resumed (<1s). Advisory unlocked."}
               </p>
             </div>
@@ -486,7 +500,7 @@ export function DecisionCard({
           <div className="mt-2.5 grid grid-cols-2 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1.5">
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                GPS live (1 Hz)
+                GPS {isRecordedStream ? "recorded" : "live"} (1 Hz)
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F172A] mt-0.5">
                 {vehicle.chainageLabel} ({Math.round(vehicle.speedKmh)} km/h)
@@ -494,10 +508,12 @@ export function DecisionCard({
             </div>
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                Backup Oil (SPN 175 live)
+                Backup Oil (SPN 175 {isRecordedStream ? "recorded" : "live"})
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F766E] mt-0.5">
-                {vehicle.oilC.toFixed(1)} °C (live)
+                {liveOilC !== null && liveOilC !== undefined
+                  ? `${liveOilC.toFixed(1)} °C (${isRecordedStream ? "recorded" : "live"})`
+                  : "N/A"}
               </div>
             </div>
           </div>
@@ -509,9 +525,11 @@ export function DecisionCard({
               truck4088Reconnected={truck4088Reconnected}
               onHoverKm={onHoverKm}
               staleSeconds4088={vehicle.staleSeconds}
-              oilC4088={vehicle.oilC}
+              oilC4088={liveOilC}
               coolantC4088={vehicle.coolantC}
               liveHistorySamples={liveAdvisory?.history_samples ?? null}
+              hasStreamData={hasStreamData}
+              recordedActive={isRecordedStream}
             />
           </div>
 
@@ -582,7 +600,9 @@ export function DecisionCard({
           <p className="mt-1 text-[11.5px] text-[#334155] leading-snug">
             {awaitingVehicle
               ? "Waiting for next KA-19-AC-4012 frame in the active stream."
-              : `Stationary in Neutral at ${vehicle.chainageLabel} (0 km/h, ${vehicle.gearLabel}, Oil ${Math.round(vehicle.oilC)} °C). Legacy ≥104 °C red alarm suppressed (0 work orders).`}
+              : `Stationary in Neutral at ${vehicle.chainageLabel} (0 km/h, ${vehicle.gearLabel}, Oil ${
+                  liveOilC !== null && liveOilC !== undefined ? `${Math.round(liveOilC)} °C` : "N/A"
+                }). Legacy ≥104 °C red alarm suppressed (0 work orders).`}
           </p>
           <div className="mt-3">
             <ThermalChart
@@ -592,6 +612,8 @@ export function DecisionCard({
               onHoverKm={onHoverKm}
               coolantC4012={vehicle.coolantC ?? 105}
               liveHistorySamples={liveAdvisory?.history_samples ?? null}
+              hasStreamData={hasStreamData}
+              recordedActive={isRecordedStream}
             />
           </div>
           <button
