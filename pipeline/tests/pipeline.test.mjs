@@ -192,11 +192,11 @@ test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order
     }
     if (i === 5) {
       assert.equal(last4088.stale_seconds, 5, "4088 stale_seconds must accrue purely from event_time_ms");
-      assert.equal(last4088.advisory_locked, false, "4088 must not be locked before 15s SLA");
+      assert.equal(last4088.advisory_locked, false, "4088 must not be locked before 14 s elapsed / 15-sample steady 1 Hz threshold");
     }
     if (i === 15) {
       assert.equal(last4088.stale_seconds, 15);
-      assert.equal(last4088.advisory_locked, true, "4088 locks at exact 15s event-time SLA");
+      assert.equal(last4088.advisory_locked, true, "4088 locks at 14 s elapsed / 15th consecutive 1 Hz invalid sample");
     }
   }
 

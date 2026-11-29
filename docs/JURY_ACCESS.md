@@ -6,7 +6,7 @@
 - **Live Console**: https://reachline.prince.sh
 - **Live Condense Core Edge API**: https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health
 - **Additional technical proof**: [docs/EXTERNAL_CAN_VALIDATION.md](EXTERNAL_CAN_VALIDATION.md) · [docs/PRODUCTION_SCALE.md](PRODUCTION_SCALE.md) · [docs/evidence/](evidence/)
-- **License**: MIT (`LICENSE`) for application code and synthetic tests; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain). No third-party CAN recordings are redistributed in this repository.
+- **License**: MIT (`LICENSE`) for application code and synthetic tests; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain); Esri World Imagery runtime basemap tiles (`Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community`, subject to ArcGIS Online terms, streamed at runtime only and not bundled in this repo). The previously checked-in 8-window CSU sample file was deleted from the submitted `HEAD` tree in commit `f763b30` (retained only in pre-cleanup git history commit `8021203` and excluded from MIT).
 
 ## 1. Fast Read-Only Verification Without Credentials (< 45 seconds)
 
@@ -104,6 +104,6 @@ npm --prefix web install
 npm run demo             # Starts local console on http://localhost:3030 in Recorded Condense Run mode
 ```
 
-To independently reproduce the `411 / 411` real-truck offline decoding check (`0` mismatches) without any third-party bytes in this repo, download `candump_kw_drive.zip` directly from Colorado State University (`docs/EXTERNAL_CAN_VALIDATION.md`) and run `node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt>`.
+To independently reproduce the `411 / 411` real-truck offline decoding check (`0` mismatches) with zero third-party bytes in the submitted `HEAD` tree, download `candump_kw_drive.zip` directly from Colorado State University (`docs/EXTERNAL_CAN_VALIDATION.md`) and run `node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt> --min-windows 411`.
 
 When disconnected from the live Condense ingress, the console automatically replays the bundled `154`-record historical `C3 2.0` Condense capture (`web/public/captures/condense_run_capture.ndjson`, containing `Partition 1, Offsets 10 to 13` for locked, suppressed, dispatched, and deduplicated receipts) in read-only mode with Play, Pause, and `-10s` controls. Note that the historical capture predates `C3 2.1`'s `1.5 °C` guard band; live verification runs on `C3 2.1` (`Offsets 15 & 16`) are documented separately in `README.md`.

@@ -21,7 +21,7 @@
     overflow: hidden;
     background-color: var(--surface-mist);
     color: var(--ink-primary);
-    font-family: var(--font-swiss), -apple-system, BlinkMacSystemFont, "Inter",
+    font-family: -apple-system, BlinkMacSystemFont, "Inter",
       "Helvetica Neue", sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
@@ -30,7 +30,7 @@
 }
 
 .font-mono-tech {
-  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo,
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
     monospace;
   font-variant-numeric: tabular-nums;
 }

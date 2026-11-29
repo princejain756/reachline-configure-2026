@@ -214,13 +214,13 @@ export function CondenseTraceDrawer({
             <text x="203" y="23" textAnchor="middle" fontSize="10.5" fontWeight="600" fill="#0F172A">
               {showKafkaMeta ? "C2: gate" : "C2: J1939 Gate"}
             </text>
-            <text x="203" y="38" textAnchor="middle" className="font-mono-tech" fontSize="9.5" fontWeight="600" fill={isQuarantined ? "#B91C1C" : "#0F766E"}>
-              {isQuarantined ? `MASK SPN 110 (${liveDlqTotal}×)` : "PASS ALL SPNs"}
+            <text x="203" y="38" textAnchor="middle" className="font-mono-tech" fontSize="9.5" fontWeight="600" fill={isQuarantined ? "#B91C1C" : awaitingVehicle ? "#475569" : "#0F766E"}>
+              {awaitingVehicle ? "AWAITING TICK" : isQuarantined ? `MASK SPN 110 (${liveDlqTotal}×)` : "PASS ALL SPNs"}
             </text>
 
             <line x1="270" y1="27" x2="342" y2="27" stroke="#0D9488" strokeWidth="1.7" markerEnd="url(#arrowTeal)" />
             <text x="306" y="18" textAnchor="middle" className="font-mono-tech" fontSize="8.4" fontWeight="600" fill="#0F766E">
-              {isQuarantined ? "Oil/Fuel 1Hz" : "All 1 Hz"}
+              {awaitingVehicle ? "Awaiting..." : isQuarantined ? "Oil/Fuel 1Hz" : "All 1 Hz"}
             </text>
 
             <rect x="342" y="8" width="112" height="38" rx="8" fill="#ECFDF5" stroke="#99F6E4" strokeWidth="1.2" />
@@ -228,7 +228,7 @@ export function CondenseTraceDrawer({
               {showKafkaMeta ? "norm_telem" : "C3: Reach ODE"}
             </text>
             <text x="398" y="38" textAnchor="middle" className="font-mono-tech" fontSize="9.5" fontWeight="500" fill="#0F766E">
-              {isQuarantined ? (liveOilRounded !== null ? `Oil ${liveOilRounded} °C (${streamModeWord})` : "Oil N/A") : "RLS + 3-branch"}
+              {awaitingVehicle ? "Awaiting tick" : isQuarantined ? (liveOilRounded !== null ? `Oil ${liveOilRounded} °C (${streamModeWord})` : "Oil N/A") : "RLS + 3-branch"}
             </text>
 
             <line

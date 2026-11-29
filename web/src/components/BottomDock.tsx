@@ -27,6 +27,7 @@ interface BottomDockProps {
   liveLatencyP50Ms?: number | null;
   coolantC4109?: number;
   coolantC4088?: number | null;
+  availableVehicles?: Record<VehicleId, boolean>;
 }
 
 export function BottomDock({
@@ -52,10 +53,13 @@ export function BottomDock({
   liveLatencyP50Ms = null,
   coolantC4109 = 104,
   coolantC4088 = null,
+  availableVehicles = { "4109": true, "4088": true, "4012": true },
 }: BottomDockProps) {
   const [simMenuOpen, setSimMenuOpen] = useState(false);
   const dockWrapRef = useRef<HTMLDivElement | null>(null);
-  const is4088Faulted = !truck4088Reconnected;
+  const has4088 = availableVehicles["4088"] ?? true;
+  const is4088Faulted = has4088 && !truck4088Reconnected;
+  const modeShort = liveConnected ? "Live" : recordedActive ? "Rec" : "Preview";
 
   useEffect(() => {
     if (!simMenuOpen) return;
@@ -82,19 +86,25 @@ export function BottomDock({
     label: string;
     accent?: "crimson" | "amber" | "slate";
   }[] = [
-    { id: "4012", label: "Gundya", accent: "slate" },
+    { id: "4012", label: availableVehicles["4012"] ? "Gundya" : "Awaiting", accent: "slate" },
     {
       id: "4088",
-      label: is4088Faulted
-        ? "0xFE Fault"
-        : coolantC4088 !== null && coolantC4088 !== undefined
-          ? `Live ${Math.round(coolantC4088)} °C`
-          : "Live",
+      label: !has4088
+        ? "Awaiting"
+        : is4088Faulted
+          ? "0xFE Fault"
+          : coolantC4088 !== null && coolantC4088 !== undefined
+            ? `${modeShort} ${Math.round(coolantC4088)} °C`
+            : modeShort,
       accent: is4088Faulted ? "amber" : "slate",
     },
     {
       id: "4109",
-      label: advisorySent4109 ? "Sent" : `${Math.round(coolantC4109)} °C`,
+      label: !availableVehicles["4109"]
+        ? "Awaiting"
+        : advisorySent4109
+          ? "Sent"
+          : `${Math.round(coolantC4109)} °C`,
       accent: "crimson",
     },
   ];

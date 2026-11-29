@@ -33,6 +33,7 @@ interface CorridorMapProps {
   cameraResetNonce?: number;
   breachCorridorKm?: number | null;
   breachRelKm?: number | null;
+  availableVehicles?: Record<VehicleId, boolean>;
 }
 
 interface ProjectedPin {
@@ -104,6 +105,7 @@ export function CorridorMap({
   cameraResetNonce = 0,
   breachCorridorKm = BREACH_CORRIDOR_KM,
   breachRelKm = null,
+  availableVehicles = { "4109": true, "4088": true, "4012": true },
 }: CorridorMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
@@ -125,6 +127,8 @@ export function CorridorMap({
   truck4088ReconnectedRef.current = truck4088Reconnected;
   const vehiclesRef = useRef(vehicles);
   vehiclesRef.current = vehicles;
+  const availableVehiclesRef = useRef(availableVehicles);
+  availableVehiclesRef.current = availableVehicles;
   const traceOpenRef = useRef(traceOpen);
   traceOpenRef.current = traceOpen;
   const onSelectRef = useRef(onSelectVehicle);
@@ -568,7 +572,8 @@ export function CorridorMap({
     }
 
     // 4. Vehicle 4109 — Consistent HIGH-CONTRAST DARK ACTIVE PIN when selected; compact chip on <768px!
-    {
+    const avail = availableVehiclesRef.current;
+    if (avail["4109"] ?? true) {
       const v4109 = veh["4109"];
       const pt = pointAtKm(geom, v4109.corridorKm);
       const isSelected = selId === "4109";
@@ -681,15 +686,15 @@ export function CorridorMap({
     }
 
     // 5. Vehicle 4088 — Offset UP-LEFT with crisp leader line on desktop; compact clickable beacon when unselected on <768px!
-    {
+    if (avail["4088"] ?? true) {
       const v4088 = veh["4088"];
       const pt = pointAtKm(geom, v4088.corridorKm);
       const isSelected = selId === "4088";
 
       const coolant4088Text =
         v4088.coolantC !== null && v4088.coolantC !== undefined
-          ? `Live ${Math.round(v4088.coolantC)} °C`
-          : "Live";
+          ? `${Math.round(v4088.coolantC)} °C`
+          : "OK";
       const badgeText = reconnected4088 ? coolant4088Text : "SPN 110 0xFE";
       const badgeColor = reconnected4088 ? "#0F766E" : "#B45309";
       const badgeColorDark = reconnected4088 ? "#34D399" : "#FBBF24";
@@ -709,7 +714,7 @@ export function CorridorMap({
               padding:2px 8px;white-space:nowrap;
               box-shadow:0 6px 16px -4px rgba(15,34,26,0.34);
               font-family:var(--font-jetbrains-mono),monospace;font-size:10.5px;font-weight:600;
-            ">4088 ${reconnected4088 ? "Live" : "0xFE"}</div>
+            ">4088 ${reconnected4088 ? "OK" : "0xFE"}</div>
           </div>
           `
           : `
@@ -743,7 +748,7 @@ export function CorridorMap({
               <span style="color:${isSelected ? badgeColorDark : badgeColor};font-weight:600;margin-left:5px;">${badgeText}</span>
             </div>
             <div style="font-size:10px;color:${isSelected ? "#CBD5E1" : "#334155"};font-family:var(--font-jetbrains-mono),monospace;">
-              ${v4088.chainageLabel} ${isSelected ? `Oil ${Math.round(v4088.oilC)} °C live` : `(${Math.round(pt.elevM)} m)`}
+              ${v4088.chainageLabel} ${isSelected ? `Oil ${Math.round(v4088.oilC)} °C` : `(${Math.round(pt.elevM)} m)`}
             </div>
           </div>
         </div>
@@ -761,7 +766,7 @@ export function CorridorMap({
     }
 
     // 6. Vehicle 4012 — Parked at Bay 1, anchored ABOVE-LEFT on desktop; compact clickable beacon when unselected on <768px!
-    {
+    if (avail["4012"] ?? true) {
       const v4012 = veh["4012"];
       const pt = pointAtKm(geom, v4012.corridorKm);
       const [lon, lat] = offsetLateral(pt.lon, pt.lat, pt.bearingDeg, -18);
@@ -1645,17 +1650,23 @@ export function CorridorMap({
       pt4012.bearingDeg,
       -18
     );
-    truckPosesRef.current = [
-      { id: "4109", lon: pt4109.lon, lat: pt4109.lat, bearingDeg: pt4109.bearingDeg, gradePct: 7.8, fallbackElevM: pt4109.elevM, scaleFactor: 11.5 },
-      { id: "4088", lon: pt4088.lon, lat: pt4088.lat, bearingDeg: pt4088.bearingDeg, gradePct: 6.4, fallbackElevM: pt4088.elevM, scaleFactor: 11.0 },
-      { id: "4012", lon: lon4012, lat: lat4012, bearingDeg: pt4012.bearingDeg, gradePct: 0.0, fallbackElevM: pt4012.elevM, scaleFactor: 10.5 },
-    ];
+    const nextPoses: TruckPose[] = [];
+    if (availableVehicles["4109"] ?? true) {
+      nextPoses.push({ id: "4109", lon: pt4109.lon, lat: pt4109.lat, bearingDeg: pt4109.bearingDeg, gradePct: 7.8, fallbackElevM: pt4109.elevM, scaleFactor: 11.5 });
+    }
+    if (availableVehicles["4088"] ?? true) {
+      nextPoses.push({ id: "4088", lon: pt4088.lon, lat: pt4088.lat, bearingDeg: pt4088.bearingDeg, gradePct: 6.4, fallbackElevM: pt4088.elevM, scaleFactor: 11.0 });
+    }
+    if (availableVehicles["4012"] ?? true) {
+      nextPoses.push({ id: "4012", lon: lon4012, lat: lat4012, bearingDeg: pt4012.bearingDeg, gradePct: 0.0, fallbackElevM: pt4012.elevM, scaleFactor: 10.5 });
+    }
+    truckPosesRef.current = nextPoses;
     syncRouteSources(map, geom, selectedId, selectedOption4109, truck4088Reconnected);
     syncProjectedPins(map, geom, selectedId, selectedOption4109, truck4088Reconnected, viewMode);
     if (viewMode === "2d") projectPins2D(map);
     map.triggerRepaint();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vehicles]);
+  }, [vehicles, availableVehicles]);
 
   // Hover scrubber indicator on NH-75 synced from ThermalChart
   useEffect(() => {
@@ -1744,7 +1755,7 @@ export function CorridorMap({
         data-map-attribution="true"
         className="pointer-events-auto absolute bottom-[2px] inset-x-0 text-center lg:inset-x-auto lg:bottom-[5px] lg:right-[20px] lg:text-right z-10 text-[8.5px] lg:text-[9.5px] font-medium text-[#2F4739]/85 drop-shadow-[0_1px_1px_rgba(255,255,255,0.7)]"
       >
-        © Esri ·{" "}
+        Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community ·{" "}
         <a
           href="https://www.openstreetmap.org/copyright"
           target="_blank"

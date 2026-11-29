@@ -12,10 +12,23 @@ import {
   commitEventId,
 } from "../apps/reachline-gate/logic.js";
 
-const filePath = process.argv[2];
-if (!filePath || filePath === "-h" || filePath === "--help") {
-  console.error("Usage: node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt>");
-  process.exit(filePath ? 0 : 2);
+const args = process.argv.slice(2);
+let filePath = null;
+let minWindows = 1;
+for (let i = 0; i < args.length; i++) {
+  const a = args[i];
+  if (a === "-h" || a === "--help") {
+    console.error("Usage: node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt> [--min-windows <n>]");
+    process.exit(0);
+  } else if (a === "--min-windows") {
+    minWindows = Math.max(1, Number.parseInt(args[++i] || "1", 10) || 1);
+  } else if (!filePath) {
+    filePath = a;
+  }
+}
+if (!filePath) {
+  console.error("Usage: node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt> [--min-windows <n>]");
+  process.exit(2);
 }
 
 const absPath = path.resolve(filePath);
@@ -111,13 +124,22 @@ for (const line of rawLines) {
     };
 
     const b = (hex) => Number.parseInt(hex, 16);
-    const refCoolant = b(frames.et1_65262[0]) - 40;
-    const refFuel = b(frames.et1_65262[1]) - 40;
-    const refOil = Number((((b(frames.et1_65262[2]) | (b(frames.et1_65262[3]) << 8)) * 0.03125) - 273).toFixed(1));
-    const refTorque = b(frames.eec1_61444[2]) - 125;
-    const refRpm = Math.round((b(frames.eec1_61444[3]) | (b(frames.eec1_61444[4]) << 8)) * 0.125);
-    const refSpeed = Number(((b(frames.ccvs1_65265[1]) | (b(frames.ccvs1_65265[2]) << 8)) / 256).toFixed(1));
-    const refAmb = Number((((b(frames.amb_65269[3]) | (b(frames.amb_65269[4]) << 8)) * 0.03125) - 273).toFixed(1));
+    const rawCoolantByte = b(frames.et1_65262[0]);
+    const rawFuelByte = b(frames.et1_65262[1]);
+    const rawOilVal = b(frames.et1_65262[2]) | (b(frames.et1_65262[3]) << 8);
+    const rawTorqueByte = b(frames.eec1_61444[2]);
+    const rawRpmVal = b(frames.eec1_61444[3]) | (b(frames.eec1_61444[4]) << 8);
+    const rawSpdVal = b(frames.ccvs1_65265[1]) | (b(frames.ccvs1_65265[2]) << 8);
+    const rawAmbVal = b(frames.amb_65269[3]) | (b(frames.amb_65269[4]) << 8);
+
+    const expectedMasked = rawCoolantByte >= 0xfb;
+    const refCoolant = expectedMasked ? null : rawCoolantByte - 40;
+    const refFuel = rawFuelByte >= 0xfb ? null : rawFuelByte - 40;
+    const refOil = rawOilVal <= 0xfaff ? Number(((rawOilVal * 0.03125) - 273).toFixed(1)) : null;
+    const refTorque = rawTorqueByte >= 0xfb ? null : rawTorqueByte - 125;
+    const refRpm = rawRpmVal <= 0xfaff ? Math.round(rawRpmVal * 0.125) : null;
+    const refSpeed = rawSpdVal <= 0xfaff ? Number((rawSpdVal / 256).toFixed(1)) : null;
+    const refAmb = rawAmbVal <= 0xfaff ? Number(((rawAmbVal * 0.03125) - 273).toFixed(1)) : null;
 
     const dec = decodeJ1939Frames(frames);
     if (!dec.ok) {
@@ -153,9 +175,9 @@ for (const line of rawLines) {
     if (res.eventIdToCommit) commitEventId(gateState, res.eventIdToCommit);
 
     const n = res.norm;
-    const expectedCoolant = dec.spn110Masked ? null : refCoolant;
     const checks = [
-      [n.j1939.coolant_c, expectedCoolant],
+      [n.j1939.spn110_masked, expectedMasked],
+      [n.j1939.coolant_c, refCoolant],
       [n.j1939.fuel_c, refFuel],
       [n.j1939.oil_c, refOil],
       [n.j1939.torque_pct, refTorque],
@@ -173,6 +195,7 @@ console.log(
   JSON.stringify(
     {
       file: path.basename(absPath),
+      min_windows: minWindows,
       total_frames: totalFrames,
       ccvs1_sa00_frames: ccvs1Sa00Frames,
       ccvs1_sa31_collisions: ccvs1Sa31Frames,
@@ -186,6 +209,11 @@ console.log(
   )
 );
 
-if (assembledWindows === 0 || passedWindows !== assembledWindows || dlqRejected > 0 || fieldMismatches > 0) {
+if (
+  assembledWindows < minWindows ||
+  passedWindows !== assembledWindows ||
+  dlqRejected > 0 ||
+  fieldMismatches > 0
+) {
   process.exit(1);
 }

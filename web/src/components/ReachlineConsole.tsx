@@ -138,13 +138,11 @@ function isNewerReceipt(
   activeRunId: string | null
 ): boolean {
   if (!cur) return true;
-  if (
-    activeRunId &&
-    cur.run_id === activeRunId &&
-    inc.run_id &&
-    inc.run_id !== activeRunId
-  ) {
-    return false;
+  if (activeRunId) {
+    const curActive = cur.run_id === activeRunId;
+    const incActive = inc.run_id === activeRunId;
+    if (curActive && inc.run_id && !incActive) return false;
+    if (!curActive && incActive) return true;
   }
   const curTs = Number(cur.t_ledger_ms ?? cur.t_click_ms ?? cur.t_bridge_ms ?? 0);
   const incTs = Number(inc.t_ledger_ms ?? inc.t_click_ms ?? inc.t_bridge_ms ?? 0);
@@ -171,7 +169,9 @@ export function ReachlineConsole() {
   const pendingKeyRef = useRef<string | null>(null);
   const advisoryPendingRef = useRef(false);
   const acceptedReceiptRunRef = useRef<string | null>(null);
-  const dispatchAttemptRef = useRef(0);
+  const requestSeqRef = useRef(0);
+  const latestAcceptedReceiptRef = useRef<Partial<Record<VehicleId, LiveReceipt>>>({});
+  const pendingBaselineRef = useRef<{ ts: number; offset: number } | null>(null);
   const pendingTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const latestVehicleTsRef = useRef<Partial<Record<VehicleId, { runId?: string; ts: number }>>>({});
@@ -202,13 +202,22 @@ export function ReachlineConsole() {
     }
   };
 
-  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key
+  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key and post-click baseline
   const reconcileReceipt = (rec: LiveReceipt | undefined | null) => {
     if (!rec || rec.vehicle_id !== "4109") return;
+    const base = pendingBaselineRef.current;
+    if (base) {
+      const recTs = Number(rec.t_ledger_ms ?? rec.t_click_ms ?? rec.t_bridge_ms ?? 0);
+      const recOff = rec.ledger_offset != null ? Number(rec.ledger_offset) : -1;
+      if (recTs < base.ts || (recTs === base.ts && base.offset >= 0 && recOff <= base.offset)) {
+        return;
+      }
+    }
     const pendingKey = pendingKeyRef.current;
     if (pendingKey && rec.idempotency_key && rec.idempotency_key === pendingKey) {
       clearPendingTimer();
       pendingKeyRef.current = null;
+      pendingBaselineRef.current = null;
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       if (rec.status === "dispatched" || rec.status === "deduplicated") {
@@ -220,13 +229,24 @@ export function ReachlineConsole() {
           cmdStartPerfRef.current = null;
         }
       } else {
-        dispatchAttemptRef.current += 1;
         setAdvisorySent4109(false);
         setDispatchError4109(
           `Ledger rejected (${rec.status}): ${rec.reason || "command ineligible"}`
         );
       }
     }
+  };
+
+  // Single monotonic receipt gate shared by snapshot polling and SSE events
+  const acceptIncomingReceipt = (rec: LiveReceipt | undefined | null): boolean => {
+    if (!rec?.vehicle_id) return false;
+    const vid = rec.vehicle_id as VehicleId;
+    if (!isNewerReceipt(latestAcceptedReceiptRef.current[vid], rec, activeRunIdRef.current)) {
+      return false;
+    }
+    latestAcceptedReceiptRef.current[vid] = rec;
+    if (vid === "4109") reconcileReceipt(rec);
+    return true;
   };
 
   // Load real recorded Condense capture for offline / disconnected read-only playback
@@ -276,11 +296,12 @@ export function ReachlineConsole() {
       if (raw4109 && v4109Fresh && raw4109.run_id && activeRunIdRef.current && raw4109.run_id !== activeRunIdRef.current) {
         // Fresh scenario run started -> clear stale pending/sent/error UI state cleanly
         clearPendingTimer();
+        requestSeqRef.current += 1;
         pendingKeyRef.current = null;
+        pendingBaselineRef.current = null;
         cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
         acceptedReceiptRunRef.current = null;
-        dispatchAttemptRef.current = 0;
         lastApprovedWoRef.current = null;
         setAdvisoryPending4109(false);
         setAdvisorySent4109(false);
@@ -303,28 +324,24 @@ export function ReachlineConsole() {
         }
       }
 
-      setLive((prev) => {
-        const mergedReceipts: LiveBridgeState["receipts"] = { ...(prev.receipts || {}) };
-        for (const [vid, inc] of Object.entries(data.latest_receipts || {})) {
-          if (!inc) continue;
-          const k = vid as VehicleId;
-          if (isNewerReceipt(mergedReceipts[k], inc, activeRunIdRef.current)) {
-            mergedReceipts[k] = inc;
-          }
+      const acceptedReceipts: LiveBridgeState["receipts"] = {};
+      for (const [vid, inc] of Object.entries(data.latest_receipts || {})) {
+        if (inc && acceptIncomingReceipt(inc)) {
+          acceptedReceipts[vid as VehicleId] = inc;
         }
-        return {
-          mode: "live",
-          connected: Boolean(data.metrics?.connected),
-          bridgeUrl,
-          metrics: data.metrics || null,
-          vehicles: { ...prev.vehicles, ...freshVehicles },
-          receipts: mergedReceipts,
-        };
-      });
+      }
+
+      setLive((prev) => ({
+        mode: "live",
+        connected: Boolean(data.metrics?.connected),
+        bridgeUrl,
+        metrics: data.metrics || null,
+        vehicles: { ...prev.vehicles, ...freshVehicles },
+        receipts: { ...(prev.receipts || {}), ...acceptedReceipts },
+      }));
       if (freshVehicles["4088"]) {
         setTruck4088Reconnected(!freshVehicles["4088"].spn110_masked);
       }
-      reconcileReceipt(data.latest_receipts?.["4109"]);
       const v4109 = freshVehicles["4109"];
       if (v4109) {
         const hasWo = Boolean(v4109.approved_work_order_id);
@@ -392,11 +409,12 @@ export function ReachlineConsole() {
           };
           if (v.vehicle_id === "4109" && v.run_id && activeRunIdRef.current && v.run_id !== activeRunIdRef.current) {
             clearPendingTimer();
+            requestSeqRef.current += 1;
             pendingKeyRef.current = null;
+            pendingBaselineRef.current = null;
             cmdStartPerfRef.current = null;
             advisoryPendingRef.current = false;
             acceptedReceiptRunRef.current = null;
-            dispatchAttemptRef.current = 0;
             lastApprovedWoRef.current = null;
             setAdvisoryPending4109(false);
             setAdvisorySent4109(false);
@@ -454,19 +472,13 @@ export function ReachlineConsole() {
           const rec = data.receipt as LiveReceipt;
           if (!rec?.vehicle_id) return;
           lastEventAt = Date.now();
+          if (!acceptIncomingReceipt(rec)) return;
           const vid = rec.vehicle_id as VehicleId;
-          setLive((prev) => {
-            const mergedReceipts: LiveBridgeState["receipts"] = { ...(prev.receipts || {}) };
-            if (isNewerReceipt(mergedReceipts[vid], rec, activeRunIdRef.current)) {
-              mergedReceipts[vid] = rec;
-            }
-            return {
-              ...prev,
-              metrics: data.metrics || prev.metrics,
-              receipts: mergedReceipts,
-            };
-          });
-          reconcileReceipt(rec);
+          setLive((prev) => ({
+            ...prev,
+            metrics: data.metrics || prev.metrics,
+            receipts: { ...(prev.receipts || {}), [vid]: rec },
+          }));
         } catch {
           // ignore
         }
@@ -674,8 +686,13 @@ export function ReachlineConsole() {
     const optObj = adv4109?.forecast?.options?.find((o) => o.id === selectedOption4109);
     if (adv4109?.status_kind !== "critical" || !optObj?.eligible) return;
     const runId = adv4109?.run_id || undefined;
-    const attemptSuffix = dispatchAttemptRef.current > 0 ? `:r${dispatchAttemptRef.current}` : "";
-    const key = `4109:${runId || "live"}:${selectedOption4109}${attemptSuffix}`;
+    const reqSeq = ++requestSeqRef.current;
+    const prevRec = latestAcceptedReceiptRef.current["4109"];
+    pendingBaselineRef.current = {
+      ts: prevRec ? Number(prevRec.t_ledger_ms ?? prevRec.t_click_ms ?? prevRec.t_bridge_ms ?? 0) : 0,
+      offset: prevRec?.ledger_offset != null ? Number(prevRec.ledger_offset) : -1,
+    };
+    const key = `4109:${runId || "live"}:${selectedOption4109}:${reqSeq}-${Date.now().toString(36)}`;
     pendingKeyRef.current = key;
     cmdStartPerfRef.current = performance.now();
     advisoryPendingRef.current = true;
@@ -684,8 +701,9 @@ export function ReachlineConsole() {
 
     clearPendingTimer();
     pendingTimeoutRef.current = window.setTimeout(() => {
-      if (pendingKeyRef.current === key) {
+      if (requestSeqRef.current === reqSeq && pendingKeyRef.current === key) {
         pendingKeyRef.current = null;
+        pendingBaselineRef.current = null;
         cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
         setAdvisoryPending4109(false);
@@ -700,9 +718,10 @@ export function ReachlineConsole() {
       run_id: runId,
       idempotency_key: key,
     }).catch((err) => {
-      if (pendingKeyRef.current !== key) return;
+      if (requestSeqRef.current !== reqSeq || pendingKeyRef.current !== key) return;
       clearPendingTimer();
       pendingKeyRef.current = null;
+      pendingBaselineRef.current = null;
       cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
@@ -741,11 +760,12 @@ export function ReachlineConsole() {
   const handleResetScenario = () => {
     if (bridgeUrl && live.connected) {
       clearPendingTimer();
+      requestSeqRef.current += 1;
       pendingKeyRef.current = null;
+      pendingBaselineRef.current = null;
       cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
       acceptedReceiptRunRef.current = null;
-      dispatchAttemptRef.current = 0;
       lastApprovedWoRef.current = null;
       setAdvisoryPending4109(false);
       setAdvisorySent4109(false);
@@ -785,10 +805,18 @@ export function ReachlineConsole() {
       ? Math.min(4.45, mergedVehicles["4109"].corridorKm + breachRelKm)
       : null;
 
+  const hasStreamData = live.connected || recordedActive;
+  const availableVehicles: Record<VehicleId, boolean> = {
+    "4109": !hasStreamData || Boolean(activeVehiclesMap["4109"]),
+    "4088": !hasStreamData || Boolean(activeVehiclesMap["4088"]),
+    "4012": !hasStreamData || Boolean(activeVehiclesMap["4012"]),
+  };
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#CFE4D3]">
       <CorridorMap
         vehicles={mergedVehicles}
+        availableVehicles={availableVehicles}
         selectedId={selectedId}
         selectedOption4109={selectedOption4109}
         onSelectVehicle={handleSelectVehicle}
@@ -894,6 +922,7 @@ export function ReachlineConsole() {
         liveLatencyP50Ms={activeMetrics?.pipeline_latency.p50_ms ?? null}
         coolantC4109={mergedVehicles["4109"].coolantC ?? 104}
         coolantC4088={mergedVehicles["4088"].coolantC}
+        availableVehicles={availableVehicles}
       />
     </div>
   );

@@ -92,13 +92,15 @@ export function DecisionCard({
       ? liveOptA?.ineligible_reason
       : liveOptB?.ineligible_reason;
 
-  const statusDot = is4109
-    ? liveAdvisory?.status_kind === "bay"
-      ? "#0D9488"
-      : "#DC2626"
-    : is4088Locked
-      ? "#D97706"
-      : "#0D9488";
+  const statusDot = awaitingVehicle
+    ? "#64748B"
+    : is4109
+      ? liveAdvisory?.status_kind === "bay"
+        ? "#0D9488"
+        : "#DC2626"
+      : is4088Locked
+        ? "#D97706"
+        : "#0D9488";
 
   const triggerRadio = () => {
     setRadioBanner(
@@ -125,6 +127,7 @@ export function DecisionCard({
       : null
     : vehicle.oilC;
   const isRecordedStream = recordedActive && !liveConnected;
+  const streamModeWord = liveConnected ? "live" : recordedActive ? "recorded" : "preview";
 
   const ctaDisabled = !liveConnected || !isCritical || !selectedOptEligible || advisoryPending4109;
   const ctaDisabledBadge = !liveConnected
@@ -261,11 +264,15 @@ export function DecisionCard({
           </div>
 
           <div className="mt-2 flex items-center justify-between text-[11px] text-[#334155] px-0.5">
-            <span className="font-mono-tech font-medium">{vehicle.speedKmh} km/h</span>
-            <span className="font-mono-tech">{vehicle.gearLabel}</span>
             <span className="font-mono-tech font-medium">
-              {vehicle.gradeLabel}
-              {forecast?.marginSec != null && !turnoutPassed
+              {awaitingVehicle ? "-- km/h" : `${vehicle.speedKmh} km/h`}
+            </span>
+            <span className="font-mono-tech">
+              {awaitingVehicle ? "--" : vehicle.gearLabel}
+            </span>
+            <span className="font-mono-tech font-medium">
+              {awaitingVehicle ? "Awaiting..." : vehicle.gradeLabel}
+              {!awaitingVehicle && forecast?.marginSec != null && !turnoutPassed
                 ? ` · ${forecast.marginSec >= 0 ? "+" : ""}${forecast.marginSec}s margin`
                 : ""}
             </span>
@@ -496,7 +503,7 @@ export function DecisionCard({
                         liveAdvisory?.signal_quality?.dm1_confirmed
                           ? " (DM1 FMI 3 corroborated)"
                           : ""
-                      }. SPN 175 oil backup ${isRecordedStream ? "(recorded)." : "live."}`
+                      }. SPN 175 oil backup (${streamModeWord}).`
                     : "Valid SPN 110 coolant feed resumed (<1s). Advisory unlocked."}
               </p>
             </div>
@@ -509,7 +516,7 @@ export function DecisionCard({
                 {awaitingVehicle ? "--" : is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
               </div>
               <div className="text-[10px] text-[#475569] mt-0.5">
-                0xFE elapsed
+                0xFE samples
               </div>
             </div>
           </div>
@@ -517,7 +524,7 @@ export function DecisionCard({
           <div className="mt-2.5 grid grid-cols-2 divide-x divide-[#E2E8F0] rounded-[10px] bg-[#F8FAFC] border border-[#E2E8F0] py-1.5">
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                GPS {isRecordedStream ? "recorded" : "live"} (1 Hz)
+                GPS {streamModeWord} (1 Hz)
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F172A] mt-0.5">
                 {awaitingVehicle ? "Awaiting frame..." : `${vehicle.chainageLabel} (${Math.round(vehicle.speedKmh)} km/h)`}
@@ -525,11 +532,11 @@ export function DecisionCard({
             </div>
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                Backup Oil (SPN 175 {isRecordedStream ? "recorded" : "live"})
+                Backup Oil (SPN 175 {streamModeWord})
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F766E] mt-0.5">
                 {liveOilC !== null && liveOilC !== undefined
-                  ? `${liveOilC.toFixed(1)} °C (${isRecordedStream ? "recorded" : "live"})`
+                  ? `${liveOilC.toFixed(1)} °C (${streamModeWord})`
                   : "N/A"}
               </div>
             </div>
@@ -568,7 +575,7 @@ export function DecisionCard({
             <div className="rounded-[10px] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11px] text-[#92400E] leading-snug">
               Fail-closed interlock blocks climb advisories while SPN 110 is
               invalid (14 s elapsed event time; 15 samples at steady 1 Hz).{" "}
-              {isRecordedStream ? "Recorded" : "Live"} SPN 175 oil continues
+              {liveConnected ? "Live" : recordedActive ? "Recorded" : "Simulated"} SPN 175 oil continues
               uninterrupted via SPN-level masking.
             </div>
 

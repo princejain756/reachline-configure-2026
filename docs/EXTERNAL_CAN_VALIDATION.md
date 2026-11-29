@@ -2,7 +2,7 @@
 
 This document records an independent offline protocol decoding validation of REACHLINE's `C2: reachline-gate` decoder (`pipeline/apps/reachline-gate/logic.js`) against real SocketCAN frames recorded from a physical heavy-duty commercial tractor.
 
-**Scope & licensing boundary**: This experiment validates SAE J1939-71/73 byte decoding, `0xFF` N/A handling, and gateway adapter requirements on real commercial-vehicle CAN frames. It does **not** validate REACHLINE's thermal observer or maneuver peak-temperature forecasts on a physical truck, and it was run strictly offline without injecting external data into the live Configure 2026 Condense pipeline. Because Colorado State University's download page publishes `candump_kw_drive.zip` without an explicit open-source redistribution license, **zero third-party CAN bytes or CSU captures are redistributed in this repository**. Instead, `npm test` runs 100% original synthetic SAE J1939-71/73 test vectors modeling the observed real-bus patterns, and `pipeline/scripts/verify-csu-candump.mjs` lets any reviewer reproduce the `411 / 411` (`0` mismatches) check locally after downloading `candump_kw_drive.zip` directly from CSU.
+**Scope & licensing boundary**: This experiment validates SAE J1939-71/73 byte decoding, `0xFF` N/A handling, and gateway adapter requirements on real commercial-vehicle CAN frames. It does **not** validate REACHLINE's thermal observer or maneuver peak-temperature forecasts on a physical truck, and it was run strictly offline without injecting external data into the live Configure 2026 Condense pipeline. Because Colorado State University's download page publishes `candump_kw_drive.zip` without an explicit open-source redistribution license, the derived 8-window sample file was **removed from the submitted `HEAD` tree in commit `f763b30`** (it remains in earlier git history commit `8021203` before removal and is excluded from MIT). The submitted `HEAD` tree contains only 100% original synthetic SAE J1939-71/73 test vectors (`npm test`) plus `pipeline/scripts/verify-csu-candump.mjs` so reviewers can verify the full `411 / 411` (`0` mismatches) run locally after downloading `candump_kw_drive.zip` directly from CSU (pass `--min-windows 411` to enforce full-drive completeness).
 
 ## 1. Source dataset & cryptographic provenance
 
@@ -11,16 +11,16 @@ This document records an independent offline protocol decoding validation of REA
 - **Vehicle**: 2015 Kenworth T660 heavy-duty tractor (PACCAR MX-13 diesel engine, manual transmission)
 - **Downloaded archive filename on CSU page**: `candump_kw_drive.zip` (`1,175 KB`; saved locally as `candump_kw_drive (1).zip`, `SHA-256: 2b5b59a7f6c79a60315b964b93e17239bee4e854321a9c207701e66cd03a003f`)
 - **Analyzed SocketCAN file**: `candump_kw_drive.txt` (`SHA-256: 91cd0b7cacb9d2d37161b24058ea0b82bc8533d81df2fa9e8358b61cc5358fb6`) containing **`137,309` SocketCAN frames** over **`411.545 s`** (`6.86 min`) of real road driving *(Note: CSU's webpage summary figure of `3,442,568` messages spans the vehicle's full multi-file capture including cab recording / VSpy archives; our offline run analyzed the `candump_kw_drive.txt` candump log specifically)*
-- **Local BYO-file verification script**: `node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt>` (verifies all `411 / 411` windows locally against any user-downloaded copy of `candump_kw_drive.txt`, zero CSU bytes redistributed)
+- **Local BYO-file verification script**: `node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt> --min-windows 411` (verifies all `411 / 411` windows locally against any user-downloaded copy of `candump_kw_drive.txt`; zero CSU bytes in the submitted `HEAD` tree)
 - **Automated CI-safe synthetic test suite**: `npm test` (executes `pipeline/tests/external-can.test.mjs` using 100% original synthetic SAE J1939-71/73 vectors plus multi-ECU `CCVS1` collision tests, OEM `FD1 B1 = 0xFF` N/A, absent `ETC2` padded `0xFF`, `0xFA..0xFF` boundaries, and 2-bit `DM1` lamp checks)
 
 ## 2. Full-drive offline verification results (`411 / 411` windows)
 
-Aligning the `411.545 s` `candump_kw_drive.txt` capture onto every `1 Hz` `ET1 (PGN 65262)` engine frame after all present PGNs had reported yielded **`411` consecutive 1-second gateway windows** in the offline run (`npm test` exercises original synthetic J1939 vectors; use `pipeline/scripts/verify-csu-candump.mjs` on your own download of `candump_kw_drive.txt` to reproduce all `411` real windows locally):
+Aligning the `411.545 s` `candump_kw_drive.txt` capture onto every `1 Hz` `ET1 (PGN 65262)` engine frame after all present PGNs had reported yielded **`411` consecutive 1-second gateway windows** in the offline run (`npm test` exercises original synthetic J1939 vectors; use `pipeline/scripts/verify-csu-candump.mjs --min-windows 411` on your own download of `candump_kw_drive.txt` to reproduce all `411` real windows locally):
 
 | Metric | Observed Result |
 | :-- | :-- |
-| Assembled 1 Hz windows from analyzed `candump_kw_drive.txt` | `411` (verified locally via `verify-csu-candump.mjs`; zero CSU bytes redistributed) |
+| Assembled 1 Hz windows from analyzed `candump_kw_drive.txt` | `411` (verified locally via `verify-csu-candump.mjs`; removed from `HEAD` tree in `f763b30`) |
 | `C2` `decodeJ1939Frames()` passes | **`411 / 411`** (`0` failures in offline run) |
 | Full `C2` `evaluateRawMessage()` passes | **`411 / 411`** (`0` rejections, `0` DLQ errors in offline run) |
 | Field mismatches vs independent SAE J1939-71 bit decoding | **`0`** across coolant, fuel, oil, RPM, torque, speed, and ambient temp |
