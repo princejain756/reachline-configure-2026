@@ -988,14 +988,6 @@ export function CorridorMap({
         overzoom: 1,
       });
 
-      const nominalFeatures: GeoJSON.Feature[] = geom.nominalTruckCoords.map(
-        (coord, i) => ({
-          type: "Feature",
-          properties: { idx: i },
-          geometry: { type: "Point", coordinates: coord },
-        })
-      );
-
       const style: maplibregl.StyleSpecification = {
         version: 8,
         name: "Reachline 3D Western Ghats Topo Mist",
@@ -1035,10 +1027,6 @@ export function CorridorMap({
           "route-solid": { type: "geojson", data: emptyLineFc() },
           "route-conditional": { type: "geojson", data: emptyLineFc() },
           "route-4088-ahead": { type: "geojson", data: emptyLineFc() },
-          nominalTrucks: {
-            type: "geojson",
-            data: { type: "FeatureCollection", features: nominalFeatures },
-          },
         },
         sky: {
           "sky-color": "#D7E8DF",
@@ -1217,19 +1205,6 @@ export function CorridorMap({
               "line-width": 4.6,
               "line-dasharray": [2.2, 2.0],
               "line-opacity": 0.9,
-            },
-          },
-          // 13 Nominal Corridor Trucks (visible muted slate dots matching header count!)
-          {
-            id: "nominal-corridor-dots",
-            type: "circle",
-            source: "nominalTrucks",
-            paint: {
-              "circle-radius": 3.8,
-              "circle-color": "#475569",
-              "circle-stroke-color": "#FFFFFF",
-              "circle-stroke-width": 1.5,
-              "circle-opacity": 0.85,
             },
           },
         ],

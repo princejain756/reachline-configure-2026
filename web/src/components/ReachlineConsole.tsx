@@ -132,6 +132,31 @@ function parseRecordedCapture(ndjson: string): RecordedTickFrame[] {
   return frames;
 }
 
+function isNewerReceipt(
+  cur: LiveReceipt | undefined,
+  inc: LiveReceipt,
+  activeRunId: string | null
+): boolean {
+  if (!cur) return true;
+  if (
+    activeRunId &&
+    cur.run_id === activeRunId &&
+    inc.run_id &&
+    inc.run_id !== activeRunId
+  ) {
+    return false;
+  }
+  const curTs = Number(cur.t_ledger_ms ?? cur.t_click_ms ?? cur.t_bridge_ms ?? 0);
+  const incTs = Number(inc.t_ledger_ms ?? inc.t_click_ms ?? inc.t_bridge_ms ?? 0);
+  if (incTs !== curTs) return incTs > curTs;
+  const curOff = cur.ledger_offset != null ? Number(cur.ledger_offset) : -1;
+  const incOff = inc.ledger_offset != null ? Number(inc.ledger_offset) : -1;
+  if (Number.isFinite(curOff) && Number.isFinite(incOff) && incOff !== curOff) {
+    return incOff > curOff;
+  }
+  return true;
+}
+
 export function ReachlineConsole() {
   const bridgeUrl = useMemo(() => getConfiguredBridgeUrl(), []);
   const [selectedId, setSelectedId] = useState<VehicleId>("4109");
@@ -145,6 +170,8 @@ export function ReachlineConsole() {
   const cmdStartPerfRef = useRef<number | null>(null);
   const pendingKeyRef = useRef<string | null>(null);
   const advisoryPendingRef = useRef(false);
+  const acceptedReceiptRunRef = useRef<string | null>(null);
+  const dispatchAttemptRef = useRef(0);
   const pendingTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const latestVehicleTsRef = useRef<Partial<Record<VehicleId, { runId?: string; ts: number }>>>({});
@@ -175,7 +202,7 @@ export function ReachlineConsole() {
     }
   };
 
-  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key (or active run_id)
+  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key
   const reconcileReceipt = (rec: LiveReceipt | undefined | null) => {
     if (!rec || rec.vehicle_id !== "4109") return;
     const pendingKey = pendingKeyRef.current;
@@ -185,6 +212,7 @@ export function ReachlineConsole() {
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       if (rec.status === "dispatched" || rec.status === "deduplicated") {
+        acceptedReceiptRunRef.current = rec.run_id || activeRunIdRef.current || "live";
         setAdvisorySent4109(true);
         setDispatchError4109(null);
         if (cmdStartPerfRef.current !== null) {
@@ -192,6 +220,7 @@ export function ReachlineConsole() {
           cmdStartPerfRef.current = null;
         }
       } else {
+        dispatchAttemptRef.current += 1;
         setAdvisorySent4109(false);
         setDispatchError4109(
           `Ledger rejected (${rec.status}): ${rec.reason || "command ineligible"}`
@@ -250,8 +279,11 @@ export function ReachlineConsole() {
         pendingKeyRef.current = null;
         cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
+        acceptedReceiptRunRef.current = null;
+        dispatchAttemptRef.current = 0;
         lastApprovedWoRef.current = null;
         setAdvisoryPending4109(false);
+        setAdvisorySent4109(false);
         setDispatchError4109(null);
         setClientCmdRttMs(null);
         setUserPinnedOption(false);
@@ -276,10 +308,7 @@ export function ReachlineConsole() {
         for (const [vid, inc] of Object.entries(data.latest_receipts || {})) {
           if (!inc) continue;
           const k = vid as VehicleId;
-          const cur = mergedReceipts[k];
-          const curTs = cur ? Number(cur.t_ledger_ms ?? cur.t_click_ms ?? 0) : -1;
-          const incTs = Number(inc.t_ledger_ms ?? inc.t_click_ms ?? 0);
-          if (!cur || incTs >= curTs) {
+          if (isNewerReceipt(mergedReceipts[k], inc, activeRunIdRef.current)) {
             mergedReceipts[k] = inc;
           }
         }
@@ -295,19 +324,16 @@ export function ReachlineConsole() {
       if (freshVehicles["4088"]) {
         setTruck4088Reconnected(!freshVehicles["4088"].spn110_masked);
       }
+      reconcileReceipt(data.latest_receipts?.["4109"]);
       const v4109 = freshVehicles["4109"];
       if (v4109) {
         const hasWo = Boolean(v4109.approved_work_order_id);
-        setAdvisorySent4109(hasWo);
-        if (hasWo && advisoryPendingRef.current) {
-          clearPendingTimer();
-          pendingKeyRef.current = null;
-          advisoryPendingRef.current = false;
-          setAdvisoryPending4109(false);
-          cmdStartPerfRef.current = null;
-        }
+        const runKey = v4109.run_id || activeRunIdRef.current || "live";
+        const acceptedForRun =
+          acceptedReceiptRunRef.current !== null &&
+          acceptedReceiptRunRef.current === runKey;
+        setAdvisorySent4109(hasWo || acceptedForRun);
       }
-      reconcileReceipt(data.latest_receipts?.["4109"]);
 
       if (v4109) {
         const ts = v4109.event_time_ms ?? Date.now();
@@ -369,8 +395,11 @@ export function ReachlineConsole() {
             pendingKeyRef.current = null;
             cmdStartPerfRef.current = null;
             advisoryPendingRef.current = false;
+            acceptedReceiptRunRef.current = null;
+            dispatchAttemptRef.current = 0;
             lastApprovedWoRef.current = null;
             setAdvisoryPending4109(false);
+            setAdvisorySent4109(false);
             setDispatchError4109(null);
             setClientCmdRttMs(null);
             setUserPinnedOption(false);
@@ -389,14 +418,11 @@ export function ReachlineConsole() {
           }
           if (v.vehicle_id === "4109") {
             const hasWo = Boolean(v.approved_work_order_id);
-            setAdvisorySent4109(hasWo);
-            if (hasWo && advisoryPendingRef.current) {
-              clearPendingTimer();
-              pendingKeyRef.current = null;
-              advisoryPendingRef.current = false;
-              setAdvisoryPending4109(false);
-              cmdStartPerfRef.current = null;
-            }
+            const runKey = v.run_id || activeRunIdRef.current || "live";
+            const acceptedForRun =
+              acceptedReceiptRunRef.current !== null &&
+              acceptedReceiptRunRef.current === runKey;
+            setAdvisorySent4109(hasWo || acceptedForRun);
           }
           const d = new Date(v.event_time_ms ?? Date.now());
           setClockSeconds(
@@ -428,11 +454,18 @@ export function ReachlineConsole() {
           const rec = data.receipt as LiveReceipt;
           if (!rec?.vehicle_id) return;
           lastEventAt = Date.now();
-          setLive((prev) => ({
-            ...prev,
-            metrics: data.metrics || prev.metrics,
-            receipts: { ...prev.receipts, [rec.vehicle_id]: rec },
-          }));
+          const vid = rec.vehicle_id as VehicleId;
+          setLive((prev) => {
+            const mergedReceipts: LiveBridgeState["receipts"] = { ...(prev.receipts || {}) };
+            if (isNewerReceipt(mergedReceipts[vid], rec, activeRunIdRef.current)) {
+              mergedReceipts[vid] = rec;
+            }
+            return {
+              ...prev,
+              metrics: data.metrics || prev.metrics,
+              receipts: mergedReceipts,
+            };
+          });
           reconcileReceipt(rec);
         } catch {
           // ignore
@@ -637,11 +670,12 @@ export function ReachlineConsole() {
 
   const handleSendAdvisory4109 = () => {
     // Strictly disabled unless Condense Live is connected and C3 marks option eligible during critical climb!
-    if (!bridgeUrl || !live.connected) return;
+    if (!bridgeUrl || !live.connected || advisorySent4109 || advisoryPendingRef.current) return;
     const optObj = adv4109?.forecast?.options?.find((o) => o.id === selectedOption4109);
     if (adv4109?.status_kind !== "critical" || !optObj?.eligible) return;
     const runId = adv4109?.run_id || undefined;
-    const key = `4109:${runId || "live"}:${selectedOption4109}:${Date.now()}`;
+    const attemptSuffix = dispatchAttemptRef.current > 0 ? `:r${dispatchAttemptRef.current}` : "";
+    const key = `4109:${runId || "live"}:${selectedOption4109}${attemptSuffix}`;
     pendingKeyRef.current = key;
     cmdStartPerfRef.current = performance.now();
     advisoryPendingRef.current = true;
@@ -710,6 +744,8 @@ export function ReachlineConsole() {
       pendingKeyRef.current = null;
       cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
+      acceptedReceiptRunRef.current = null;
+      dispatchAttemptRef.current = 0;
       lastApprovedWoRef.current = null;
       setAdvisoryPending4109(false);
       setAdvisorySent4109(false);

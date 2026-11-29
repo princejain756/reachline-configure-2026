@@ -6,7 +6,7 @@
 - **Live Console**: https://reachline.prince.sh
 - **Live Condense Core Edge API**: https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health
 - **Additional technical proof**: [docs/EXTERNAL_CAN_VALIDATION.md](EXTERNAL_CAN_VALIDATION.md) · [docs/PRODUCTION_SCALE.md](PRODUCTION_SCALE.md) · [docs/evidence/](evidence/)
-- **License**: MIT (`LICENSE`) for application code; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain); CSU Kenworth T660 sample test fixture attributed to CSU Systems Cyber for offline protocol testing and excluded from the MIT code license
+- **License**: MIT (`LICENSE`) for application code and synthetic tests; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain). No third-party CAN recordings are redistributed in this repository.
 
 ## 1. Fast Read-Only Verification Without Credentials (< 45 seconds)
 
@@ -39,7 +39,7 @@ All commands and read-only console steps in Section 1 will not alter shared sand
 
 3. **Open the live 3D console (shared sandbox)**: https://reachline.prince.sh
    - Top-right status pill reads `Condense Live (3 sim)` with live 1 Hz Server-Sent Events (`/api/stream`) and `/api/state` reconciliation. All fleet vehicles and interventions are simulated; no real truck is connected.
-   - Switch between **`4109`** (active climb with authoritative Option A/B eligibility; wire ID `"gear3"` maps to the Gear 2 downshift maneuver), **`4088`** (`SPN 110 = 0xFE` masked, live `SPN 175` oil preserved for operator context, `15`-sample / `14 s` event-time fail-closed lock), and **`4012`** (stationary idling at `680 rpm` in Neutral at Gundya Bay, hot-soak suppressed).
+   - Switch between **`4109`** (active climb with authoritative Option A/B eligibility; wire ID `"gear3"` maps to the Gear 2 downshift maneuver), **`4088`** (`SPN 110 = 0xFE` masked, live `SPN 175` oil preserved for operator context, `14 s` elapsed invalid event-time lock, i.e., `15` consecutive samples on a steady `1 Hz` stream), and **`4012`** (stationary idling at `680 rpm` in Neutral at Gundya Bay, hot-soak suppressed).
    - Click **`Stream Trace`** to inspect the live 8-byte `PGN 65262 (ET1)` hex frame, Kafka partitions/offsets (`Show Topics`), and online RLS cooling / GVW observer state.
 
 ## 2. Optional Interactive Sandbox Actions (Mutates Shared Simulator State)
@@ -98,10 +98,12 @@ Requires Node.js `>= 20`:
 
 ```bash
 npm --prefix pipeline install
-npm test                 # 7/7 tests: 8 CSU Kenworth T660 windows, SAE J1939 boundaries, ledger & ODE gates
+npm test                 # 7/7 tests: original synthetic SAE J1939 vectors & boundaries, ledger & ODE gates
 npm run validate         # 9-case matrix, 210-case t=30s sweep, 240s all-tick default check & off-nominal diagnostics
 npm --prefix web install
 npm run demo             # Starts local console on http://localhost:3030 in Recorded Condense Run mode
 ```
+
+To independently reproduce the `411 / 411` real-truck offline decoding check (`0` mismatches) without any third-party bytes in this repo, download `candump_kw_drive.zip` directly from Colorado State University (`docs/EXTERNAL_CAN_VALIDATION.md`) and run `node pipeline/scripts/verify-csu-candump.mjs <path-to-candump_kw_drive.txt>`.
 
 When disconnected from the live Condense ingress, the console automatically replays the bundled `154`-record historical `C3 2.0` Condense capture (`web/public/captures/condense_run_capture.ndjson`, containing `Partition 1, Offsets 10 to 13` for locked, suppressed, dispatched, and deduplicated receipts) in read-only mode with Play, Pause, and `-10s` controls. Note that the historical capture predates `C3 2.1`'s `1.5 °C` guard band; live verification runs on `C3 2.1` (`Offsets 15 & 16`) are documented separately in `README.md`.

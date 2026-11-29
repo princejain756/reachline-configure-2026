@@ -106,11 +106,14 @@ export function DecisionCard({
     );
   };
 
-  const headline4109 =
-    liveAdvisory?.headline ||
-    (selectedOption4109 === "layby1"
-      ? "Pull off at Ghat Turnout"
-      : "Downshift Gear 2 to Sakleshpur");
+  const headline4109 = awaitingVehicle
+    ? recordedActive && !liveConnected
+      ? "Awaiting recorded telemetry"
+      : "Awaiting live telemetry"
+    : liveAdvisory?.headline ||
+      (selectedOption4109 === "layby1"
+        ? "Pull off at Ghat Turnout"
+        : "Downshift Gear 2 to Sakleshpur");
 
   const turnoutPassed = Boolean(forecast?.turnoutPassed);
   const turnoutDistKm = forecast?.turnoutDistKm ?? Math.max(0, 2.05 - vehicle.corridorKm);
@@ -150,7 +153,7 @@ export function DecisionCard({
 
   return (
     <aside
-      className={`absolute left-3 right-3 bottom-[108px] max-h-[68dvh] overflow-y-auto md:top-[56px] md:bottom-auto md:left-3 md:right-auto md:w-[372px] md:max-h-[calc(100dvh-132px)] lg:top-5 lg:left-5 lg:w-[382px] lg:max-h-[calc(100dvh-88px)] rounded-[18px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card px-4 lg:px-5 py-2 md:py-3.5 lg:py-4 z-20 select-none ${
+      className={`absolute left-3 right-3 bottom-[142px] sm:bottom-[112px] max-h-[calc(100dvh-196px)] sm:max-h-[68dvh] overflow-y-auto md:top-[56px] md:bottom-auto md:left-3 md:right-auto md:w-[372px] md:max-h-[calc(100dvh-132px)] lg:top-5 lg:left-5 lg:w-[382px] lg:max-h-[calc(100dvh-88px)] rounded-[18px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card px-4 lg:px-5 py-2 md:py-3.5 lg:py-4 z-20 select-none ${
         traceOpen ? "hidden lg:block" : ""
       }`}
     >
@@ -165,7 +168,7 @@ export function DecisionCard({
             {vehicle.plate}
           </span>
           <span className="font-mono-tech text-[11px] text-[#475569]">
-            {vehicle.chainageLabel}
+            {awaitingVehicle ? "Awaiting..." : vehicle.chainageLabel}
           </span>
         </div>
 
@@ -217,7 +220,7 @@ export function DecisionCard({
                 Coolant / Oil
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#DC2626] mt-0.5 whitespace-nowrap">
-                {vehicle.coolantC !== null ? `${Math.round(vehicle.coolantC)}°` : "N/A"}{" "}
+                {awaitingVehicle ? "N/A" : vehicle.coolantC !== null ? `${Math.round(vehicle.coolantC)}°` : "N/A"}{" "}
                 <span className="text-[#334155] font-medium">
                   / {liveOilC !== null && liveOilC !== undefined ? `${Math.round(liveOilC)} °C` : "N/A"}
                 </span>
@@ -225,7 +228,7 @@ export function DecisionCard({
             </div>
             <div className="px-2.5">
               <div className="text-[10px] font-medium text-[#475569]">
-                {turnoutPassed ? "Ghat Turnout" : `Turnout (${turnoutDistKm.toFixed(2)} km)`}
+                {awaitingVehicle ? "Turnout" : turnoutPassed ? "Ghat Turnout" : `Turnout (${turnoutDistKm.toFixed(2)} km)`}
               </div>
               <div className="font-mono-tech text-[11.5px] font-semibold text-[#0F172A] mt-0.5 whitespace-nowrap">
                 {turnoutPassed
@@ -503,7 +506,7 @@ export function DecisionCard({
                   awaitingVehicle ? "text-[#64748B]" : is4088Locked ? "text-[#D97706]" : "text-[#0D9488]"
                 }`}
               >
-                {awaitingVehicle ? "—" : is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
+                {awaitingVehicle ? "--" : is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
               </div>
               <div className="text-[10px] text-[#475569] mt-0.5">
                 0xFE elapsed
@@ -517,7 +520,7 @@ export function DecisionCard({
                 GPS {isRecordedStream ? "recorded" : "live"} (1 Hz)
               </div>
               <div className="font-mono-tech text-[11px] font-semibold text-[#0F172A] mt-0.5">
-                {vehicle.chainageLabel} ({Math.round(vehicle.speedKmh)} km/h)
+                {awaitingVehicle ? "Awaiting frame..." : `${vehicle.chainageLabel} (${Math.round(vehicle.speedKmh)} km/h)`}
               </div>
             </div>
             <div className="px-2.5">
@@ -564,12 +567,18 @@ export function DecisionCard({
 
             <div className="rounded-[10px] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11px] text-[#92400E] leading-snug">
               Fail-closed interlock blocks climb advisories while SPN 110 is
-              invalid (15s event-time SLA lock). Live SPN 175 oil continues
+              invalid (14 s elapsed event time; 15 samples at steady 1 Hz).{" "}
+              {isRecordedStream ? "Recorded" : "Live"} SPN 175 oil continues
               uninterrupted via SPN-level masking.
             </div>
 
             <div className="flex items-center justify-center gap-1.5 text-[10.5px] text-[#475569]">
-              {is4088Locked ? (
+              {awaitingVehicle ? (
+                <>
+                  <Lock className="w-3 h-3 text-[#64748B]" strokeWidth={2} />
+                  <span>Awaiting KA-19-AC-4088 frame in active stream</span>
+                </>
+              ) : is4088Locked ? (
                 <>
                   <Lock className="w-3 h-3 text-[#64748B]" strokeWidth={2} />
                   <span>Fail-closed policy active; 0 advisories emitted</span>
@@ -587,7 +596,9 @@ export function DecisionCard({
 
           <div className="mt-1 pt-1 md:mt-2 md:pt-2 border-t border-[#E2E8F0] flex items-center justify-between text-[11px]">
             <span className="font-mono-tech text-[10.5px] text-[#475569]">
-              To Bay 2: {Math.max(0, 4.45 - vehicle.corridorKm).toFixed(2)} km
+              {awaitingVehicle
+                ? "To Bay 2: --"
+                : `To Bay 2: ${Math.max(0, 4.45 - vehicle.corridorKm).toFixed(2)} km`}
             </span>
             <button
               type="button"

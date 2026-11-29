@@ -35,7 +35,6 @@ export interface RoutePoint {
 export interface CorridorGeometry {
   coords: [number, number][];
   extendedCoords: [number, number][];
-  nominalTruckCoords: [number, number][];
   cumKm: number[];
   elevAtVertex: number[];
   totalKm: number;
@@ -105,28 +104,9 @@ export function buildActiveClimbGeometry(raw: Nh75CorridorData): CorridorGeometr
     return lo.elev_m + (hi.elev_m - lo.elev_m) * t;
   });
 
-  // 13 nominal corridor trucks snapped onto real NH-75 vertices:
-  // 5 clearly visible along approach & upper plateau + 8 across wider 12 km corridor
-  const nominalVertexOffsets = [
-    -96, -68, -42, -20, // 4 lower approach off-frame
-    4, 14, 34, // 3 visible on lower ghat approach behind 4109
-    162, 182, // 2 visible on upper climb approaching/passing Bay 2
-    235, 265, 300, 345, // 4 upper plateau off-frame
-  ];
-  const nominalTruckCoords: [number, number][] = nominalVertexOffsets
-    .map((offset) => {
-      const idx = Math.max(
-        extStart + 2,
-        Math.min(extEnd - 2, startIdx + offset)
-      );
-      return raw.coordinates[idx];
-    })
-    .filter(Boolean);
-
   return {
     coords,
     extendedCoords,
-    nominalTruckCoords,
     cumKm,
     elevAtVertex,
     totalKm: cumKm[cumKm.length - 1],
