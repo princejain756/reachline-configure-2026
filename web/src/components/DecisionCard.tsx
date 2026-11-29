@@ -513,7 +513,7 @@ export function DecisionCard({
                   awaitingVehicle ? "text-[#64748B]" : is4088Locked ? "text-[#D97706]" : "text-[#0D9488]"
                 }`}
               >
-                {awaitingVehicle ? "--" : is4088Locked ? `${vehicle.staleSeconds}s` : "0s"}
+                {awaitingVehicle ? "--" : is4088Locked ? `${vehicle.staleSeconds}/15` : "0/15"}
               </div>
               <div className="text-[10px] text-[#475569] mt-0.5">
                 0xFE samples
@@ -573,10 +573,11 @@ export function DecisionCard({
             </button>
 
             <div className="rounded-[10px] bg-[#FFFBEB] border border-[#FDE68A] px-3 py-2 text-[11px] text-[#92400E] leading-snug">
-              Fail-closed interlock blocks climb advisories while SPN 110 is
-              invalid (14 s elapsed event time; 15 samples at steady 1 Hz).{" "}
-              {liveConnected ? "Live" : recordedActive ? "Recorded" : "Simulated"} SPN 175 oil continues
-              uninterrupted via SPN-level masking.
+              {awaitingVehicle
+                ? "Waiting for first KA-19-AC-4088 frame on this stream before rendering oil or coolant telemetry."
+                : `Fail-closed interlock blocks climb advisories while SPN 110 is invalid (14 s elapsed event time; 15 samples at steady 1 Hz). ${
+                    liveConnected ? "Live" : recordedActive ? "Recorded" : "Simulated"
+                  } SPN 175 oil continues uninterrupted via SPN-level masking.`}
             </div>
 
             <div className="flex items-center justify-center gap-1.5 text-[10.5px] text-[#475569]">

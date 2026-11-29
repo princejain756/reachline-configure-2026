@@ -170,8 +170,9 @@ export function ReachlineConsole() {
   const advisoryPendingRef = useRef(false);
   const acceptedReceiptRunRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0);
+  const logicalKeyRef = useRef<{ runId: string; optionId: Option4109Id; key: string } | null>(null);
   const latestAcceptedReceiptRef = useRef<Partial<Record<VehicleId, LiveReceipt>>>({});
-  const pendingBaselineRef = useRef<{ ts: number; offset: number } | null>(null);
+  const pendingBaselineRef = useRef<{ runId: string; ts: number; offset: number } | null>(null);
   const pendingTimeoutRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
   const latestVehicleTsRef = useRef<Partial<Record<VehicleId, { runId?: string; ts: number }>>>({});
@@ -202,11 +203,11 @@ export function ReachlineConsole() {
     }
   };
 
-  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key and post-click baseline
+  // Correlate incoming receipts STRICTLY to the pending command's idempotency_key and active-run baseline
   const reconcileReceipt = (rec: LiveReceipt | undefined | null) => {
     if (!rec || rec.vehicle_id !== "4109") return;
     const base = pendingBaselineRef.current;
-    if (base) {
+    if (base && (!rec.run_id || rec.run_id === base.runId)) {
       const recTs = Number(rec.t_ledger_ms ?? rec.t_click_ms ?? rec.t_bridge_ms ?? 0);
       const recOff = rec.ledger_offset != null ? Number(rec.ledger_offset) : -1;
       if (recTs < base.ts || (recTs === base.ts && base.offset >= 0 && recOff <= base.offset)) {
@@ -218,6 +219,7 @@ export function ReachlineConsole() {
       clearPendingTimer();
       pendingKeyRef.current = null;
       pendingBaselineRef.current = null;
+      logicalKeyRef.current = null;
       advisoryPendingRef.current = false;
       setAdvisoryPending4109(false);
       if (rec.status === "dispatched" || rec.status === "deduplicated") {
@@ -299,6 +301,7 @@ export function ReachlineConsole() {
         requestSeqRef.current += 1;
         pendingKeyRef.current = null;
         pendingBaselineRef.current = null;
+        logicalKeyRef.current = null;
         cmdStartPerfRef.current = null;
         advisoryPendingRef.current = false;
         acceptedReceiptRunRef.current = null;
@@ -412,6 +415,7 @@ export function ReachlineConsole() {
             requestSeqRef.current += 1;
             pendingKeyRef.current = null;
             pendingBaselineRef.current = null;
+            logicalKeyRef.current = null;
             cmdStartPerfRef.current = null;
             advisoryPendingRef.current = false;
             acceptedReceiptRunRef.current = null;
@@ -686,13 +690,26 @@ export function ReachlineConsole() {
     const optObj = adv4109?.forecast?.options?.find((o) => o.id === selectedOption4109);
     if (adv4109?.status_kind !== "critical" || !optObj?.eligible) return;
     const runId = adv4109?.run_id || undefined;
+    const logicalRunId = runId || "live";
     const reqSeq = ++requestSeqRef.current;
     const prevRec = latestAcceptedReceiptRef.current["4109"];
-    pendingBaselineRef.current = {
-      ts: prevRec ? Number(prevRec.t_ledger_ms ?? prevRec.t_click_ms ?? prevRec.t_bridge_ms ?? 0) : 0,
-      offset: prevRec?.ledger_offset != null ? Number(prevRec.ledger_offset) : -1,
-    };
-    const key = `4109:${runId || "live"}:${selectedOption4109}:${reqSeq}-${Date.now().toString(36)}`;
+    if (prevRec && (!prevRec.run_id || prevRec.run_id === logicalRunId)) {
+      pendingBaselineRef.current = {
+        runId: logicalRunId,
+        ts: Number(prevRec.t_ledger_ms ?? prevRec.t_click_ms ?? prevRec.t_bridge_ms ?? 0),
+        offset: prevRec.ledger_offset != null ? Number(prevRec.ledger_offset) : -1,
+      };
+    } else {
+      pendingBaselineRef.current = null;
+    }
+    const existingLogical = logicalKeyRef.current;
+    const key =
+      existingLogical &&
+      existingLogical.runId === logicalRunId &&
+      existingLogical.optionId === selectedOption4109
+        ? existingLogical.key
+        : `4109:${logicalRunId}:${selectedOption4109}:${Date.now().toString(36)}`;
+    logicalKeyRef.current = { runId: logicalRunId, optionId: selectedOption4109, key };
     pendingKeyRef.current = key;
     cmdStartPerfRef.current = performance.now();
     advisoryPendingRef.current = true;
@@ -763,6 +780,7 @@ export function ReachlineConsole() {
       requestSeqRef.current += 1;
       pendingKeyRef.current = null;
       pendingBaselineRef.current = null;
+      logicalKeyRef.current = null;
       cmdStartPerfRef.current = null;
       advisoryPendingRef.current = false;
       acceptedReceiptRunRef.current = null;

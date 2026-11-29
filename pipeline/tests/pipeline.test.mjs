@@ -165,7 +165,7 @@ test("Authoritative forecast & ledger eligibility: rejects passed turnout, infea
   assert.equal(dup.work_order_id, "WO-RL-4109-0001");
 });
 
-test("End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order isolation, and full closed-loop completion", () => {
+test("End-to-end physics consistency, pure event-time 14 s elapsed (15-sample) lock SLA, out-of-order isolation, and full closed-loop completion", () => {
   const sim = createSimState("run_1795800000000");
   const gate = createGateState();
   const reach = createReachStore();

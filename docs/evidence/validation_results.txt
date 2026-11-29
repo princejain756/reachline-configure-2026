@@ -10,43 +10,43 @@ TAP version 13
 # Subtest: 1. Synthetic SAE J1939-71/73 multi-PGN suite (including OEM FD1 N/A and absent ETC2 patterns) decodes cleanly
 ok 1 - 1. Synthetic SAE J1939-71/73 multi-PGN suite (including OEM FD1 N/A and absent ETC2 patterns) decodes cleanly
   ---
-  duration_ms: 2.225583
+  duration_ms: 2.60175
   type: 'test'
   ...
 # Subtest: 2. Multi-ECU CCVS1 collision: SA 0x31 0xFFFF N/A speed vs SA 0x00 live wheel speed
 ok 2 - 2. Multi-ECU CCVS1 collision: SA 0x31 0xFFFF N/A speed vs SA 0x00 live wheel speed
   ---
-  duration_ms: 0.177625
+  duration_ms: 0.194292
   type: 'test'
   ...
 # Subtest: 3. Specification-derived ET1 byte boundaries (0xFA..0xFF, malformed hex) and DM1 2-bit lamp states
 ok 3 - 3. Specification-derived ET1 byte boundaries (0xFA..0xFF, malformed hex) and DM1 2-bit lamp states
   ---
-  duration_ms: 0.21575
+  duration_ms: 0.224708
   type: 'test'
   ...
 # Subtest: Independent golden SAE J1939 vectors: 0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A, 2-bit DM1 lamps, honest DM1 corroboration
 ok 4 - Independent golden SAE J1939 vectors: 0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A, 2-bit DM1 lamps, honest DM1 corroboration
   ---
-  duration_ms: 1.072958
+  duration_ms: 1.065708
   type: 'test'
   ...
 # Subtest: Authoritative forecast & ledger eligibility: rejects passed turnout, infeasible branch, event-time stale replay, and preserves write-after-ack safety
 ok 5 - Authoritative forecast & ledger eligibility: rejects passed turnout, infeasible branch, event-time stale replay, and preserves write-after-ack safety
   ---
-  duration_ms: 17.317917
+  duration_ms: 17.48975
   type: 'test'
   ...
-# Subtest: End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order isolation, and full closed-loop completion
-ok 6 - End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order isolation, and full closed-loop completion
+# Subtest: End-to-end physics consistency, pure event-time 14 s elapsed (15-sample) lock SLA, out-of-order isolation, and full closed-loop completion
+ok 6 - End-to-end physics consistency, pure event-time 14 s elapsed (15-sample) lock SLA, out-of-order isolation, and full closed-loop completion
   ---
-  duration_ms: 24.241459
+  duration_ms: 25.7065
   type: 'test'
   ...
 # Subtest: Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and 240s replay gates
 ok 7 - Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and 240s replay gates
   ---
-  duration_ms: 4178.217583
+  duration_ms: 4408.414333
   type: 'test'
   ...
 1..7
@@ -57,7 +57,7 @@ ok 7 - Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and
 # cancelled 0
 # skipped 0
 # todo 0
-# duration_ms 4277.280459
+# duration_ms 4517.612541
 
 > reachline-configure-2026@1.0.0 validate
 > npm --prefix pipeline run validate

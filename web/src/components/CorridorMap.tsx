@@ -948,8 +948,10 @@ export function CorridorMap({
         -18
       );
 
-      truckPosesRef.current = [
-        {
+      const initAvail = availableVehiclesRef.current;
+      const initPoses: TruckPose[] = [];
+      if (initAvail["4109"] ?? true) {
+        initPoses.push({
           id: "4109",
           lon: pt4109.lon,
           lat: pt4109.lat,
@@ -957,8 +959,10 @@ export function CorridorMap({
           gradePct: 7.8,
           fallbackElevM: pt4109.elevM,
           scaleFactor: 11.5,
-        },
-        {
+        });
+      }
+      if (initAvail["4088"] ?? true) {
+        initPoses.push({
           id: "4088",
           lon: pt4088.lon,
           lat: pt4088.lat,
@@ -966,8 +970,10 @@ export function CorridorMap({
           gradePct: 6.4,
           fallbackElevM: pt4088.elevM,
           scaleFactor: 11.0,
-        },
-        {
+        });
+      }
+      if (initAvail["4012"] ?? true) {
+        initPoses.push({
           id: "4012",
           lon: lon4012,
           lat: lat4012,
@@ -975,8 +981,9 @@ export function CorridorMap({
           gradePct: 0.0,
           fallbackElevM: pt4012.elevM,
           scaleFactor: 10.5,
-        },
-      ];
+        });
+      }
+      truckPosesRef.current = initPoses;
 
       const demSource = getDemSource();
       const contourTileUrl = demSource.contourProtocolUrl({
@@ -1425,6 +1432,11 @@ export function CorridorMap({
             Math.PI / 2
           );
 
+          const visibleIds = new Set(truckPosesRef.current.map((pose) => pose.id));
+          for (const [id, grp] of Object.entries(truckGroups)) {
+            if (grp) grp.visible = visibleIds.has(id as VehicleId);
+          }
+
           for (const pose of truckPosesRef.current) {
             const grp = truckGroups[pose.id];
             if (!grp) continue;
@@ -1764,7 +1776,7 @@ export function CorridorMap({
         >
           © OpenStreetMap contributors (ODbL)
         </a>{" "}
-        · AWS Terrain
+        · Mapzen Terrain Tiles (AWS Open Data)
       </div>
     </div>
   );

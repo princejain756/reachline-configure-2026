@@ -2,6 +2,8 @@
 @import "maplibre-gl/dist/maplibre-gl.css";
 
 :root {
+  --font-jetbrains-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo,
+    monospace;
   --surface-white: #ffffff;
   --surface-mist: #dce6df;
   --ink-primary: #12171a;

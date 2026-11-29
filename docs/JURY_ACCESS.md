@@ -6,7 +6,7 @@
 - **Live Console**: https://reachline.prince.sh
 - **Live Condense Core Edge API**: https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health
 - **Additional technical proof**: [docs/EXTERNAL_CAN_VALIDATION.md](EXTERNAL_CAN_VALIDATION.md) · [docs/PRODUCTION_SCALE.md](PRODUCTION_SCALE.md) · [docs/evidence/](evidence/)
-- **License**: MIT (`LICENSE`) for application code and synthetic tests; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain); Esri World Imagery runtime basemap tiles (`Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community`, subject to ArcGIS Online terms, streamed at runtime only and not bundled in this repo). The previously checked-in 8-window CSU sample file was deleted from the submitted `HEAD` tree in commit `f763b30` (retained only in pre-cleanup git history commit `8021203` and excluded from MIT).
+- **License**: MIT (`LICENSE`) for application code and synthetic tests; OpenStreetMap road geometry under ODbL (`https://www.openstreetmap.org/copyright`) with NASA SRTM elevation profiles (public domain) and Mapzen Terrain Tiles (`AWS Open Data`, runtime elevation/contours); Esri World Imagery runtime basemap tiles (`Source: Esri, Vantor, Earthstar Geographics, and the GIS User Community`, subject to ArcGIS Online terms, streamed at runtime only and not bundled in this repo). The previously checked-in 8-window CSU sample file was deleted from the submitted `HEAD` tree in commit `f763b30` (retained in pre-cleanup Git history, commits `8021203` through `994b6e4`, and excluded from MIT).
 
 ## 1. Fast Read-Only Verification Without Credentials (< 45 seconds)
 
