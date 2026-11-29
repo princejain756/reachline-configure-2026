@@ -76,8 +76,10 @@ export function DecisionCard({
   const forecast = liveAdvisory?.forecast ?? null;
   const liveOptA = forecast?.options?.find((o) => o.id === "layby1");
   const liveOptB = forecast?.options?.find((o) => o.id === "gear3");
-  const optAEligible = liveOptA ? liveOptA.eligible : true;
-  const optBEligible = liveOptB ? liveOptB.eligible : true;
+  const hasStreamData = liveConnected || recordedActive;
+  // Fail closed when live/recorded stream is active and an option is absent from C3 forecast
+  const optAEligible = liveOptA ? liveOptA.eligible : !hasStreamData;
+  const optBEligible = liveOptB ? liveOptB.eligible : !hasStreamData;
   const selectedOptEligible = selectedOption4109 === "layby1" ? optAEligible : optBEligible;
   const isCritical = (liveAdvisory?.status_kind ?? vehicle.statusKind) === "critical";
   const selectedOptReason =
@@ -384,7 +386,17 @@ export function DecisionCard({
                   ? "Waiting for matching Condense ledger receipt..."
                   : advisorySent4109
                     ? liveReceipt4109?.work_order_id
-                      ? `Ledger ${liveReceipt4109.work_order_id} (${clientCmdRttMs ?? liveReceipt4109.e2e_cmd_ms} ms RTT · sim cab ACK)`
+                      ? `Ledger ${liveReceipt4109.work_order_id} (${
+                          clientCmdRttMs != null
+                            ? `${clientCmdRttMs} ms browser RTT`
+                            : `${liveReceipt4109.e2e_cmd_ms} ms ledger`
+                        } · ${
+                          liveAdvisory?.maneuver_phase === "climbing_gear2" ||
+                          liveAdvisory?.maneuver_phase === "approaching_turnout" ||
+                          liveAdvisory?.maneuver_phase === "cooling_at_turnout"
+                            ? "sim cab ACK"
+                            : "awaiting sim ACK"
+                        })`
                       : `Active work order ${liveAdvisory?.approved_work_order_id || ""}`
                     : !isCritical
                       ? "Standby: dispatch unlocks only during critical climb"

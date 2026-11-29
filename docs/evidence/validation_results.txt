@@ -1,0 +1,86 @@
+Captured UTC: 2026-11-29T07:19:05Z
+
+> reachline-configure-2026@1.0.0 test
+> npm --prefix pipeline test
+
+
+> reachline-condense-pipeline@1.0.0 test
+> node --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: 1. Real-world 2015 Kenworth T660 (PACCAR MX-13) SAE J1939 frames decode identically to spec
+ok 1 - 1. Real-world 2015 Kenworth T660 (PACCAR MX-13) SAE J1939 frames decode identically to spec
+  ---
+  duration_ms: 2.585042
+  type: 'test'
+  ...
+# Subtest: 2. Real-truck multi-ECU CCVS1 collision: SA 0x31 sends 0xFFFF N/A speed while SA 0x00 sends live speed
+ok 2 - 2. Real-truck multi-ECU CCVS1 collision: SA 0x31 sends 0xFFFF N/A speed while SA 0x00 sends live speed
+  ---
+  duration_ms: 0.152583
+  type: 'test'
+  ...
+# Subtest: 3. Specification-derived ET1 byte boundaries (0xFA..0xFF, malformed hex) and DM1 2-bit lamp states
+ok 3 - 3. Specification-derived ET1 byte boundaries (0xFA..0xFF, malformed hex) and DM1 2-bit lamp states
+  ---
+  duration_ms: 0.212125
+  type: 'test'
+  ...
+# Subtest: Independent golden SAE J1939 vectors: 0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A, 2-bit DM1 lamps, honest DM1 corroboration
+ok 4 - Independent golden SAE J1939 vectors: 0x00..0xFA valid, 0xFB..0xFD reserved, 0xFE error, 0xFF N/A, 2-bit DM1 lamps, honest DM1 corroboration
+  ---
+  duration_ms: 1.146
+  type: 'test'
+  ...
+# Subtest: Authoritative forecast & ledger eligibility: rejects passed turnout, infeasible branch, event-time stale replay, and preserves write-after-ack safety
+ok 5 - Authoritative forecast & ledger eligibility: rejects passed turnout, infeasible branch, event-time stale replay, and preserves write-after-ack safety
+  ---
+  duration_ms: 18.000959
+  type: 'test'
+  ...
+# Subtest: End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order isolation, and full closed-loop completion
+ok 6 - End-to-end physics consistency, pure event-time 15s lock SLA, out-of-order isolation, and full closed-loop completion
+  ---
+  duration_ms: 25.048625
+  type: 'test'
+  ...
+# Subtest: Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and 240s replay gates
+ok 7 - Stability, 1.5 C guard band, lower-peak ranking, 42 t counterexample, and 240s replay gates
+  ---
+  duration_ms: 4321.002666
+  type: 'test'
+  ...
+1..7
+# tests 7
+# suites 0
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 4418.914958
+
+> reachline-configure-2026@1.0.0 validate
+> npm --prefix pipeline run validate
+
+
+> reachline-condense-pipeline@1.0.0 validate
+> node scripts/validate-matrix.mjs
+
+=== 9-Case Physics Matrix (t = 30s, quantized 1 C/bit CAN) ===
+mass=32.0t rad=0.60 | estMass=32.0t estUA=0.555 | OptA(ok=false) pred=108.5 true=107.0 err=1.46 | OptB(ok=true) pred=105.2 true=104.8 err=0.36
+mass=32.0t rad=0.68 | estMass=32.0t estUA=0.688 | OptA(ok=true) pred=104.0 true=104.3 err=0.32 | OptB(ok=true) pred=104.0 true=104.1 err=0.09
+mass=32.0t rad=0.95 | estMass=32.0t estUA=0.967 | OptA(ok=true) pred=102.0 true=101.9 err=0.06 | OptB(ok=true) pred=102.0 true=101.9 err=0.06
+mass=39.2t rad=0.60 | estMass=39.1t estUA=0.567 | OptA(ok=false) pred=113.0 true=110.3 err=2.65 | OptB(ok=true) pred=108.1 true=106.6 err=1.52
+mass=39.2t rad=0.68 | estMass=39.1t estUA=0.691 | OptA(ok=false) pred=108.6 true=109.2 err=0.58 | OptB(ok=true) pred=105.2 true=105.5 err=0.25
+mass=39.2t rad=0.95 | estMass=39.1t estUA=0.973 | OptA(ok=true) pred=103.0 true=103.1 err=0.10 | OptB(ok=true) pred=103.0 true=103.1 err=0.10
+mass=45.0t rad=0.60 | estMass=45.0t estUA=0.554 | OptA(ok=false) pred=110.6 true=109.4 err=1.16 | OptB(ok=false) pred=113.8 true=110.0 err=3.78
+mass=45.0t rad=0.68 | estMass=45.0t estUA=0.733 | OptA(ok=true) pred=104.0 true=106.1 err=2.09 | OptB(ok=true) pred=104.0 true=105.6 err=1.63
+mass=45.0t rad=0.95 | estMass=45.0t estUA=0.950 | OptA(ok=true) pred=103.0 true=102.8 err=0.23 | OptB(ok=true) pred=103.0 true=102.8 err=0.23
+SUMMARY_9CASE: MAE_A=0.96 C (max 2.65 C), MAE_B=0.89 C (max 3.78 C), maxGVWErr=0.1 t
+=== Safety Sweep at t = 30s (32..46 t x 0.59..0.72 rad = 210 cases) ===
+{"totalCases":210,"criticalCases":126,"dispatchedA":15,"dispatchedB":107,"falseSafeCount":0,"falseSafe":[]}
+=== Default 240s Unattended Replay ===
+{"statusHeadlineChanges":3,"greenAtOrAbove108_5":0,"criticalWindow":[13,240],"optAEligibleWindow":[1,36],"gear2DemoWindow":[13,120,108]}
+=== All-Tick Default Check & Off-Nominal Boundary Diagnostics ===
+{"defaultAllTickApprovedPairs":113,"defaultAllTickFalseSafe":0,"offNominalCounterexamples":[{"mass_t":41,"rad":0.63,"tick_s":32,"option_id":"layby1","ledger_status":"dispatched","pred_peak_c":108.4,"true_peak_c":110.092},{"mass_t":42,"rad":0.59,"tick_s":34,"option_id":"layby1","ledger_status":"dispatched","pred_peak_c":108.5,"true_peak_c":110.506}]}

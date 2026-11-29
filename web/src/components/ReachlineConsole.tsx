@@ -214,13 +214,29 @@ export function ReachlineConsole() {
       }
       if (v4109?.run_id) activeRunIdRef.current = v4109.run_id;
 
-      setLive({
-        mode: "live",
-        connected: Boolean(data.metrics?.connected),
-        bridgeUrl,
-        metrics: data.metrics || null,
-        vehicles: data.vehicles || {},
-        receipts: data.latest_receipts || {},
+      setLive((prev) => {
+        // Prevent slower HTTP /api/state polls from overwriting newer SSE advisories
+        const mergedVehicles: LiveBridgeState["vehicles"] = { ...prev.vehicles };
+        for (const [k, incoming] of Object.entries(data.vehicles || {})) {
+          if (!incoming) continue;
+          const vid = k as VehicleId;
+          const existing = prev.vehicles[vid];
+          if (
+            !existing ||
+            existing.run_id !== incoming.run_id ||
+            (incoming.event_time_ms ?? 0) >= (existing.event_time_ms ?? 0)
+          ) {
+            mergedVehicles[vid] = incoming;
+          }
+        }
+        return {
+          mode: "live",
+          connected: Boolean(data.metrics?.connected),
+          bridgeUrl,
+          metrics: data.metrics || null,
+          vehicles: mergedVehicles,
+          receipts: data.latest_receipts || prev.receipts || {},
+        };
       });
       if (data.vehicles?.["4088"]) {
         setTruck4088Reconnected(!data.vehicles["4088"].spn110_masked);
@@ -712,6 +728,7 @@ export function ReachlineConsole() {
         }
         liveLatencyP50Ms={activeMetrics?.pipeline_latency.p50_ms ?? null}
         coolantC4109={mergedVehicles["4109"].coolantC ?? 104}
+        coolantC4088={mergedVehicles["4088"].coolantC}
       />
     </div>
   );

@@ -66,7 +66,13 @@ export function CondenseTraceDrawer({
       : "FE";
   const maskedByteLabel = `0x${rawB1}`;
 
-  const liveOilRounded = (liveAdvisory?.oil_c ?? vehicle.oilC).toFixed(1);
+  const liveOilRounded =
+    liveAdvisory?.oil_c !== null && liveAdvisory?.oil_c !== undefined
+      ? liveAdvisory.oil_c.toFixed(1)
+      : !hasStreamData
+        ? vehicle.oilC.toFixed(1)
+        : null;
+  const liveOilStr = liveOilRounded !== null ? `${liveOilRounded} °C` : "N/A";
   const liveFuelStr =
     liveAdvisory?.fuel_c !== null && liveAdvisory?.fuel_c !== undefined
       ? `${Math.round(liveAdvisory.fuel_c)} °C`
@@ -80,8 +86,8 @@ export function CondenseTraceDrawer({
 
   const displayCaption = hasLiveBytes
     ? isQuarantined
-      ? `B1=${maskedByteLabel} (masked${dm1Confirmed ? ", DM1 FMI 3" : ""}) | Fuel ${liveFuelStr} | Oil ${liveOilRounded} °C`
-      : `SPN 110: ${liveCoolStr} | Fuel: ${liveFuelStr} | Oil: ${liveOilRounded} °C`
+      ? `B1=${maskedByteLabel} (masked${dm1Confirmed ? ", DM1 FMI 3" : ""}) | Fuel ${liveFuelStr} | Oil ${liveOilStr}`
+      : `SPN 110: ${liveCoolStr} | Fuel: ${liveFuelStr} | Oil: ${liveOilStr}`
     : vehicle.j1939Caption;
 
   const evTimeLabel = liveAdvisory?.event_time_ms ? `${formatIstMs(liveAdvisory.event_time_ms)} IST` : "";
@@ -106,7 +112,7 @@ export function CondenseTraceDrawer({
   return (
     <section
       aria-label="Stream Trace Inspector"
-      className="absolute left-[418px] right-5 bottom-[78px] rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card z-25 flex flex-col overflow-hidden select-none"
+      className="absolute left-3 right-3 md:left-[418px] md:right-5 bottom-[78px] rounded-[16px] bg-[#FFFFFF]/96 backdrop-blur-md border border-[#FFFFFF]/90 rl-float-card z-25 flex flex-col overflow-hidden select-none"
     >
       <div className="h-[36px] shrink-0 bg-[#F8FAFC]/90 border-b border-[#E2E8F0] px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">

@@ -25,6 +25,7 @@ interface BottomDockProps {
   replayProgressLabel?: string | null;
   liveLatencyP50Ms?: number | null;
   coolantC4109?: number;
+  coolantC4088?: number | null;
 }
 
 export function BottomDock({
@@ -48,6 +49,7 @@ export function BottomDock({
   replayProgressLabel = null,
   liveLatencyP50Ms = null,
   coolantC4109 = 104,
+  coolantC4088 = null,
 }: BottomDockProps) {
   const [simMenuOpen, setSimMenuOpen] = useState(false);
   const is4088Faulted = !truck4088Reconnected;
@@ -60,7 +62,11 @@ export function BottomDock({
     { id: "4012", label: "Gundya", accent: "slate" },
     {
       id: "4088",
-      label: is4088Faulted ? "0xFE Fault" : "Live 99 °C",
+      label: is4088Faulted
+        ? "0xFE Fault"
+        : coolantC4088 !== null && coolantC4088 !== undefined
+          ? `Live ${Math.round(coolantC4088)} °C`
+          : "Live",
       accent: is4088Faulted ? "amber" : "slate",
     },
     {

@@ -198,6 +198,97 @@ export function runDefaultReplay240() {
   };
 }
 
+export function runExtendedBoundaryDiagnostic() {
+  // 1. Exhaustive all-tick (t = 1..240s) check on the default Shiradi Ghat scenario
+  const sim = createSimState("run_default_alltick");
+  const gate = createGateState();
+  const reach = createReachStore();
+  const ledger = createLedgerStore();
+  let t = 1795900000000;
+  let defaultApprovedPairs = 0;
+  let defaultFalseSafe = 0;
+
+  for (let s = 1; s <= 240; s++) {
+    t += 1000;
+    for (const r of buildTickRecords(sim, t)) {
+      if (r.key !== "4109") continue;
+      const meta = { partition: 0, offset: String(s) };
+      const g = evaluateRawMessage(r.value, meta, gate, t + 5);
+      if (g.eventIdToCommit) commitEventId(gate, g.eventIdToCommit);
+      if (g.norm) {
+        const res = evaluateThermalReach(g.norm, meta, reach, t + 10);
+        if (res.advisory) {
+          updateLatestAdvisory(ledger, res.advisory);
+          if (res.advisory.status_kind === "critical") {
+            for (const optId of ["layby1", "gear3"]) {
+              const evalRes = evaluateDispatchCommand(
+                { type: "approve_advisory", vehicle_id: "4109", option_id: optId, run_id: sim.runId, idempotency_key: `def_${s}_${optId}` },
+                ledger,
+                t + 20
+              );
+              if (evalRes?.receipt?.status === "dispatched") {
+                defaultApprovedPairs += 1;
+                if (rollTruePeak(sim, optId) >= 110.0) defaultFalseSafe += 1;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Known off-nominal boundary counterexamples (documented honestly for recalibration scope)
+  const probeBoundary = (mass, rad, tick, optId) => {
+    const s2 = createSimState(`run_probe_${mass}_${rad}_${tick}`);
+    s2.trucks["4109"].trueMassKg = mass * 1000;
+    s2.trucks["4109"].radiatorHealth = rad;
+    const g2 = createGateState();
+    const r2 = createReachStore();
+    const l2 = createLedgerStore();
+    let t2 = 1795900000000;
+    let adv = null;
+    for (let k = 1; k <= tick; k++) {
+      t2 += 1000;
+      for (const r of buildTickRecords(s2, t2)) {
+        if (r.key !== "4109") continue;
+        const meta = { partition: 0, offset: String(k) };
+        const gr = evaluateRawMessage(r.value, meta, g2, t2 + 5);
+        if (gr.eventIdToCommit) commitEventId(g2, gr.eventIdToCommit);
+        if (gr.norm) {
+          const rr = evaluateThermalReach(gr.norm, meta, r2, t2 + 10);
+          if (rr.advisory) adv = rr.advisory;
+        }
+      }
+    }
+    updateLatestAdvisory(l2, adv);
+    const ev = evaluateDispatchCommand(
+      { type: "approve_advisory", vehicle_id: "4109", option_id: optId, run_id: s2.runId, idempotency_key: `probe_${mass}_${rad}_${tick}_${optId}` },
+      l2,
+      t2 + 20
+    );
+    const opt = adv?.forecast?.options?.find((o) => o.id === optId);
+    const truePeak = rollTruePeak(s2, optId);
+    return {
+      mass_t: mass,
+      rad,
+      tick_s: tick,
+      option_id: optId,
+      ledger_status: ev?.receipt?.status ?? "none",
+      pred_peak_c: opt ? opt.whole_maneuver_peak_c : null,
+      true_peak_c: Number(truePeak.toFixed(3)),
+    };
+  };
+
+  return {
+    defaultAllTickApprovedPairs: defaultApprovedPairs,
+    defaultAllTickFalseSafe: defaultFalseSafe,
+    offNominalCounterexamples: [
+      probeBoundary(41, 0.63, 32, "layby1"),
+      probeBoundary(42, 0.59, 34, "layby1"),
+    ],
+  };
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const m = runMatrix9();
   console.log("=== 9-Case Physics Matrix (t = 30s, quantized 1 C/bit CAN) ===");
@@ -211,14 +302,24 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`SUMMARY_9CASE: MAE_A=${m.maeA} C (max ${m.maxErrA} C), MAE_B=${m.maeB} C (max ${m.maxErrB} C), maxGVWErr=${m.maxMassErrT} t`);
 
   const sw = runSafetySweep();
-  console.log("=== Safety Sweep (32..46 t x 0.59..0.72 rad = 210 cases) ===");
+  console.log("=== Safety Sweep at t = 30s (32..46 t x 0.59..0.72 rad = 210 cases) ===");
   console.log(JSON.stringify(sw));
 
   const rp = runDefaultReplay240();
   console.log("=== Default 240s Unattended Replay ===");
   console.log(JSON.stringify(rp));
 
-  if (sw.falseSafeCount > 0 || rp.statusHeadlineChanges > 4 || rp.greenAtOrAbove108_5 > 0 || rp.gear2DemoWindow[2] < 30) {
+  const diag = runExtendedBoundaryDiagnostic();
+  console.log("=== All-Tick Default Check & Off-Nominal Boundary Diagnostics ===");
+  console.log(JSON.stringify(diag));
+
+  if (
+    sw.falseSafeCount > 0 ||
+    diag.defaultAllTickFalseSafe > 0 ||
+    rp.statusHeadlineChanges > 4 ||
+    rp.greenAtOrAbove108_5 > 0 ||
+    rp.gear2DemoWindow[2] < 30
+  ) {
     process.exitCode = 1;
   }
 }
