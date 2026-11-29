@@ -10,6 +10,7 @@ REACHLINE helps a heavy-vehicle fleet dispatcher decide, in real time, whether a
 - **Verified live performance (`n = 300` rolling window, [docs/evidence/final_health.json](docs/evidence/final_health.json))**: `122,028` live messages consumed (`0` crashes), `C1 -> C3` `p50 = 11 ms`, `p95 = 17 to 18 ms` (`18 ms` in latest snapshot); `C1 -> C5` Kafka arrival `p50 = 13 ms`, `p95 = 21 ms`; live Kubernetes pod-restart recovery verified with `0` duplicate work orders on retry (`Partition 1, Offsets 12 & 14`).
 - **Real-world commercial truck CAN validation (offline)**: `411 / 411` consecutive 1-second windows extracted from Colorado State University's `2015 Kenworth T660 (PACCAR MX-13)` road CAN trace (`137,309` SocketCAN frames) decoded cleanly through `C2` with `0` field mismatches ([docs/EXTERNAL_CAN_VALIDATION.md](docs/EXTERNAL_CAN_VALIDATION.md)).
 - **Verify without credentials**:
+  - Demo video (4:04, 1080p Unlisted): https://youtu.be/Goedkk9zhSo
   - Live 3D console: https://reachline.prince.sh *(shared live sandbox: if `4109` has already completed a prior juror's climb, click `Sim -> Reset` in the bottom dock to start a fresh climb)*
   - Live Condense Core health: https://app.condense.io/31c2b23a-a34b-40c6-8701-76778bdc2af6/api/health
   - Jury guide, 100x scale blueprint & evidence: [docs/JURY_ACCESS.md](docs/JURY_ACCESS.md) · [docs/PRODUCTION_SCALE.md](docs/PRODUCTION_SCALE.md) · [docs/evidence/](docs/evidence/)
